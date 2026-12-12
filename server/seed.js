@@ -174,6 +174,9 @@ tx(() => {
     U('cashier', 'منى خليل', 'cashier', [], emp.admin[0]);
     U('wash', 'سليم الحوراني', 'dept_manager', ['wash'], emp.wash[0]);
     U('electric', 'م. وليد حداد', 'dept_manager', ['electric'], emp.electric[0]);
+    U('tires', 'حمزة يوسف', 'dept_manager', ['tires'], emp.tires[1]);
+    U('oil', 'عماد الربيع', 'dept_manager', ['oil'], emp.oil[0]);
+    U('accessories', 'تامر الرفاعي', 'dept_manager', ['accessories'], emp.accessories[0]);
     U('tech', 'نضال الشامي', 'worker', ['tires'], emp.tires[0]);
   } else {
     U(cfg.user + '_mgr', `مدير ${cfg.short}`, 'dept_manager', [], null);
@@ -450,4 +453,4 @@ const stats = {
   customers: val('SELECT COUNT(*) FROM customers'), vehicles: val('SELECT COUNT(*) FROM vehicles'), open: val(`SELECT COUNT(*) FROM visits WHERE status='open'`),
 };
 console.log('✓ demo data ready', stats);
-console.log('  logins (password Rashed@2026): admin, manager, accountant (all branches) · cashier, wash, electric, tech (branch 1) · khalda_mgr, khalda_cashier · airport_mgr, airport_cashier');
+console.log('  logins (password Rashed@2026): admin, manager, accountant (all branches) · cashier, wash, tires, oil, electric, accessories, tech (branch 1) · khalda_mgr, khalda_cashier · airport_mgr, airport_cashier');
