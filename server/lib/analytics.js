@@ -1,6 +1,7 @@
 // Analytics engine — the numbers behind accounting, dashboards and the AI staff.
 // Every function takes a branch id as its LAST argument: a number scopes to that branch, null = all branches (group view).
 import { all, one, val, round3, today, addDays, parseJSON, getSetting } from '../core/db.js';
+import { decayMean, trimOutliers, median, ewm, clamp, mean, quantile } from './stats.js';
 
 const r3 = round3;
 const pct = (a, b) => (b ? r3(((a - b) / Math.abs(b)) * 100) : null);
@@ -138,24 +139,72 @@ export function dailySeries(days = 30, end = today(), b = null) {
 }
 
 /** Hour-of-day traffic profile for a weekday based on the last N weeks */
-export function trafficForecast(date = today(), weeks = 6, b = null) {
-  const dow = new Date(date + 'T12:00:00').getDay(); // 0 = Sunday
-  const from = addDays(date, -7 * weeks);
-  const rows = all(
-    `SELECT CAST(strftime('%H', entered_at) AS INTEGER) h, COUNT(*) n FROM visits
-     WHERE date(entered_at) >= ? AND date(entered_at) < ? AND CAST(strftime('%w', entered_at) AS INTEGER) = ? AND status != 'cancelled' ${BR(b, 'branch_id')} GROUP BY h`,
-    [from, date, dow]
+// short-lived memo for the back-tests (the same past days are queried many times while the AI office runs)
+const memo = new Map();
+const cached = (key, fn) => { const hit = memo.get(key), now = Date.now(); if (hit && hit.exp > now) return hit.v; if (memo.size > 5000) memo.clear(); const v = fn(); memo.set(key, { v, exp: now + 90_000 }); return v; };
+const visitCount = (from, to, b) => cached(`vc|${b}|${from}|${to}`, () => val(`SELECT COUNT(*) FROM visits WHERE entered_at >= ? AND entered_at < ? AND status != 'cancelled' ${BR(b, 'branch_id')}`, [from, to]));
+/** candidate predictions for one day, using only data before it */
+function dayCandidates(date, weeks, b) { return cached(`dc|${b}|${date}|${weeks}`, () => dayCandidatesRaw(date, weeks, b)); }
+function dayCandidatesRaw(date, weeks, b) {
+  const dow = new Date(date + 'T12:00:00').getDay();
+  const daily = all(
+    `SELECT date(entered_at) d, COUNT(*) n FROM visits WHERE entered_at >= ? AND entered_at < ? AND CAST(strftime('%w', entered_at) AS INTEGER) = ? AND status != 'cancelled' ${BR(b, 'branch_id')} GROUP BY d ORDER BY d DESC`,
+    [addDays(date, -7 * weeks), date, dow]
   );
-  const nDays = val(`SELECT COUNT(DISTINCT date(entered_at)) FROM visits WHERE date(entered_at) >= ? AND date(entered_at) < ? AND CAST(strftime('%w', entered_at) AS INTEGER) = ? ${BR(b, 'branch_id')}`, [from, date, dow]) || 1;
+  if (!daily.length) return { dow, daily, kept: [], pred: null };
+  const counts = daily.map((r) => r.n), kept = trimOutliers(counts);
+  const keptDays = daily.filter((r) => kept.includes(r.n));
+  const recent = visitCount(addDays(date, -14), date, b), before = visitCount(addDays(date, -42), addDays(date, -14), b) / 2;
+  const trend = before > 20 ? clamp(recent / before, 0.9, 1.1) : 1;
+  const m = mean(keptDays.map((r) => r.n)), dm = decayMean(keptDays.map((r) => r.n), 0.75);
+  return { dow, daily, keptDays, trend, pred: { mean: m, median: median(kept), decay: dm, decay_trend: dm * trend, mean_trend: m * trend } };
+}
+const MODEL_NAMES = { mean: 'متوسط نفس اليوم', median: 'وسيط نفس اليوم', decay: 'متوسط موزون (الأحدث أهم)', decay_trend: 'متوسط موزون + اتجاه', mean_trend: 'متوسط + اتجاه' };
+/**
+ * Cars expected on a date, by hour. Several simple models are back-tested on the previous 21 days of this branch and the
+ * one with the lowest error is used (automatic model selection); outlier days (holidays, outages) are removed by robust
+ * z-score. The 80% interval comes from that model's own past errors, so it is calibrated to this branch.
+ */
+export function trafficForecast(date = today(), weeks = 6, b = null) {
+  const c = dayCandidates(date, weeks, b);
+  const nDays = c.daily.length;
+  let model = 'mean', expected = 0, low = 0, high = 0, backtest = null;
+  if (c.pred) {
+    const errs = {}, res = {};
+    for (const k of Object.keys(c.pred)) { errs[k] = 0; res[k] = []; }
+    let n = 0;
+    for (let i = 1; i <= 21; i++) {
+      const d = addDays(date, -i), actual = visitCount(d, addDays(d, 1), b);
+      if (!actual) continue;
+      const p = dayCandidates(d, weeks, b).pred;
+      if (!p) continue;
+      n++;
+      for (const k of Object.keys(p)) { errs[k] += Math.abs(p[k] - actual) / actual; res[k].push(actual - p[k]); }
+    }
+    if (n >= 5) model = Object.keys(errs).sort((x, y) => errs[x] - errs[y])[0];
+    expected = c.pred[model];
+    const r = res[model] || [];
+    if (r.length >= 5) { low = expected + quantile(r, 0.1); high = expected + quantile(r, 0.9); }
+    else { low = expected * 0.75; high = expected * 1.25; }
+    backtest = n ? { days: n, mape: r3((errs[model] / n) * 100), models: Object.fromEntries(Object.entries(errs).map(([k, e]) => [k, r3((e / n) * 100)])) } : null;
+  }
+  const rows = c.keptDays?.length ? all(
+    `SELECT CAST(strftime('%H', entered_at) AS INTEGER) h, COUNT(*) n FROM visits
+     WHERE date(entered_at) IN (${c.keptDays.map(() => '?').join(',')}) AND status != 'cancelled' ${BR(b, 'branch_id')} GROUP BY h`,
+    c.keptDays.map((r) => r.d)
+  ) : [];
+  const tot = rows.reduce((a, r) => a + r.n, 0) || 1;
   const hours = [];
-  for (let h = 7; h <= 23; h++) hours.push({ h, avg: r3((rows.find((r) => r.h === h)?.n || 0) / nDays) });
-  const expectedCars = r3(hours.reduce((s, x) => s + x.avg, 0));
+  for (let h = 7; h <= 23; h++) hours.push({ h, avg: r3(((rows.find((r) => r.h === h)?.n || 0) / tot) * expected) });
+  const expectedCars = r3(hours.reduce((a, x) => a + x.avg, 0));
   let best = { start: 0, sum: -1 };
   for (let i = 0; i + 2 < hours.length; i++) {
-    const s = hours[i].avg + hours[i + 1].avg + hours[i + 2].avg;
-    if (s > best.sum) best = { start: hours[i].h, sum: s };
+    const sm = hours[i].avg + hours[i + 1].avg + hours[i + 2].avg;
+    if (sm > best.sum) best = { start: hours[i].h, sum: sm };
   }
-  return { dow, hours, expectedCars, peak: { from: best.start, to: best.start + 3, cars: r3(best.sum) }, basedOnDays: nDays };
+  return { dow: c.dow, hours, expectedCars, peak: { from: best.start, to: best.start + 3, cars: r3(best.sum) }, basedOnDays: nDays,
+    low: r3(Math.max(0, low)), high: r3(high), trend: r3(c.trend || 1), outliersRemoved: nDays - (c.keptDays?.length || 0),
+    model, modelName: MODEL_NAMES[model], backtest };
 }
 
 /** Worker productivity over a period */
@@ -173,21 +222,36 @@ export function workerStats(fromTs, toTs, b = null) {
 
 /** Consumption rate & stock-out forecast for every item */
 export function stockForecast(windowDays = 14, b = null) {
-  const from = addDays(today(), -windowDays) + ' 00:00:00';
-  const usage = new Map(all(`SELECT m.item_id, -SUM(m.qty) used FROM stock_moves m JOIN items i ON i.id = m.item_id WHERE m.type IN ('sale','consume') AND m.created_at >= ? ${BR(b, 'i.branch_id')} GROUP BY m.item_id`, [from]).map((u) => [u.item_id, u.used]));
+  // Demand per item = exponentially weighted daily consumption over the last 4 weeks (half-life 7 days), so a recent
+  // change in demand shows up quickly. Safety stock = 1.65 σ √lead (≈95% service level); reorder point = demand during
+  // the supplier lead time + safety stock; suggested order tops the shelf up to cover lead time + review days.
+  const inv = getSetting('inventory') || {};
+  const lead = Number(inv.lead_days) || 3, review = Number(inv.review_days) || 18;
+  const horizon = Math.max(28, windowDays);
+  const start = addDays(today(), -horizon + 1);
+  const series = new Map();
+  for (const u of all(`SELECT m.item_id, date(m.created_at) d, -SUM(m.qty) used FROM stock_moves m JOIN items i ON i.id = m.item_id WHERE m.type IN ('sale','consume') AND m.created_at >= ? ${BR(b, 'i.branch_id')} GROUP BY m.item_id, d`, [start + ' 00:00:00'])) {
+    if (!series.has(u.item_id)) series.set(u.item_id, new Map());
+    series.get(u.item_id).set(u.d, u.used);
+  }
+  const days = Array.from({ length: horizon }, (_, i) => addDays(start, i));
   const lastMove = new Map(all(`SELECT m.item_id, MAX(m.created_at) last FROM stock_moves m JOIN items i ON i.id = m.item_id WHERE m.type IN ('sale','consume') ${BR(b, 'i.branch_id')} GROUP BY m.item_id`).map((u) => [u.item_id, u.last]));
   return all(`SELECT i.*, s.name supplier_name FROM items i LEFT JOIN suppliers s ON s.id = i.supplier_id WHERE i.active = 1 ${BR(b, 'i.branch_id')}`).map((it) => {
-    const used = usage.get(it.id) || 0;
-    const perDay = r3(used / windowDays);
+    const m = series.get(it.id);
+    const ys = m ? days.map((d) => Math.max(0, m.get(d) || 0)) : [];
+    const e = ys.length ? ewm(ys, 7) : { mean: 0, std: 0 };
+    const perDay = r3(e.mean > 0.0005 ? e.mean : 0);
     const daysLeft = perDay > 0 ? r3(it.qty / perDay) : null;
+    const safety = perDay > 0 ? r3(1.65 * (e.std || perDay * 0.3) * Math.sqrt(lead)) : 0;
+    const reorderPoint = r3(perDay * lead + safety);
     const last = lastMove.get(it.id) || null;
     const idleDays = last ? Math.max(0, Math.floor((Date.now() - new Date(last.replace(' ', 'T'))) / 864e5)) : null;
-    const suggest = perDay > 0 ? Math.max(0, Math.ceil(perDay * 21 + it.reorder_level - it.qty)) : it.qty <= it.reorder_level ? Math.ceil(it.reorder_level * 2 - it.qty) : 0;
+    const suggest = perDay > 0 ? Math.max(0, Math.ceil(perDay * (lead + review) + safety + it.reorder_level - it.qty)) : it.qty <= it.reorder_level ? Math.ceil(it.reorder_level * 2 - it.qty) : 0;
     return {
       id: it.id, branch_id: it.branch_id, name: it.name, dept: it.dept, category: it.category, unit: it.unit, qty: it.qty, cost: it.cost, price: it.price,
       reorder_level: it.reorder_level, supplier_id: it.supplier_id, supplier_name: it.supplier_name,
-      perDay, daysLeft, idleDays, lastMove: last, stockValue: r3(it.qty * it.cost), suggest,
-      status: it.qty <= 0 ? 'out' : daysLeft != null && daysLeft <= 3 ? 'critical' : it.qty <= it.reorder_level ? 'low' : idleDays == null || idleDays > 45 ? 'stale' : 'ok',
+      perDay, daysLeft, idleDays, lastMove: last, stockValue: r3(it.qty * it.cost), suggest, safety, reorderPoint, leadDays: lead,
+      status: it.qty <= 0 ? 'out' : daysLeft != null && daysLeft <= lead ? 'critical' : it.qty <= Math.max(it.reorder_level, reorderPoint) ? 'low' : idleDays == null || idleDays > 45 ? 'stale' : 'ok',
     };
   });
 }
@@ -311,14 +375,36 @@ export function branchComparison(branches, from, to) {
 
 /** Back-test of the traffic forecast: forecast each of the last N days with only the data before it, compare with reality */
 export function forecastAccuracy(end = today(), b = null, days = 14) {
+  // back-test: forecast each past day using only the data before it, compare with what happened,
+  // and against the naive rule "same as the same weekday last week" so the improvement is measurable
   const rows = [];
   for (let i = 1; i <= days; i++) {
     const d = addDays(end, -i);
     const actual = val(`SELECT COUNT(*) FROM visits WHERE date(entered_at) = ? AND status != 'cancelled' ${BR(b, 'branch_id')}`, [d]);
     const f = trafficForecast(d, 6, b);
     if (!f.basedOnDays || !actual) continue;
-    rows.push({ date: d, forecast: Math.round(f.expectedCars), actual, errorPct: r3((Math.abs(f.expectedCars - actual) / actual) * 100) });
+    const naive = val(`SELECT COUNT(*) FROM visits WHERE date(entered_at) = ? AND status != 'cancelled' ${BR(b, 'branch_id')}`, [addDays(d, -7)]);
+    rows.push({ date: d, forecast: Math.round(f.expectedCars), actual, errorPct: r3((Math.abs(f.expectedCars - actual) / actual) * 100), naiveErrorPct: r3((Math.abs(naive - actual) / actual) * 100), inInterval: actual >= f.low && actual <= f.high });
   }
   const mape = rows.length ? r3(rows.reduce((a, r) => a + r.errorPct, 0) / rows.length) : null;
-  return { days: rows.length, mape, accuracy: mape == null ? null : r3(Math.max(0, 100 - mape)), rows: rows.reverse() };
+  const naiveMape = rows.length ? r3(rows.reduce((a, r) => a + r.naiveErrorPct, 0) / rows.length) : null;
+  return { days: rows.length, mape, accuracy: mape == null ? null : r3(Math.max(0, 100 - mape)), naiveMape, coverage: rows.length ? r3((rows.filter((r) => r.inInterval).length / rows.length) * 100) : null, rows: rows.reverse() };
+}
+/** department revenue for each of the `weeks` full weeks BEFORE last week (most recent first) — the baseline a weekly change is judged against */
+export function deptWeeklyHistory(end = today(), weeks = 4, b = null) {
+  const out = {};
+  for (let w = 2; w < 2 + weeks; w++) {
+    const to = addDays(end, -7 * w + 6), from = addDays(end, -7 * w);
+    const rev = deptRevenue(from + ' 00:00:00', to + ' 23:59:59', b);
+    for (const d of DEPTS(b)) (out[d.code] ||= []).push(rev[d.code]?.gross || 0);
+  }
+  return out;
+}
+/** per-user discount behaviour over a period (share of invoices with a discount, average discount %) */
+export function discountByUser(fromTs, toTs, b = null) {
+  return all(
+    `SELECT u.id, u.name, COUNT(*) n, SUM(CASE WHEN i.discount > 0 THEN 1 ELSE 0 END) nd, ROUND(SUM(i.discount), 3) total,
+            AVG(CASE WHEN i.subtotal > 0 THEN i.discount * 100.0 / i.subtotal END) avg_pct
+     FROM invoices i JOIN users u ON u.id = i.issued_by WHERE i.status='issued' AND i.issued_at BETWEEN ? AND ? ${BR(b, 'i.branch_id')} GROUP BY u.id`, [fromTs, toTs]
+  ).map((r) => ({ ...r, share: r.n ? r3((r.nd / r.n) * 100) : 0, avg_pct: r3(r.avg_pct || 0) }));
 }

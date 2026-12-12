@@ -3,8 +3,9 @@
 import { all, one, val, round3, today, addDays, getSetting } from '../core/db.js';
 import {
   dayKpis, trafficForecast, stockForecast, weekOverWeek, cameraReconciliation, anomalies, profitability,
-  customerInsights, workerStats, profitAndLoss, expectedCash, forecastAccuracy,
+  customerInsights, workerStats, profitAndLoss, expectedCash, forecastAccuracy, deptWeeklyHistory, discountByUser,
 } from './analytics.js';
+import { median, mad, robustZ, trimOutliers, mean, std } from './stats.js';
 
 const f = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 }));
 // Arabic number agreement: 1 → singular, 2 → dual, 3–10 → plural, 11+ → singular
@@ -53,10 +54,24 @@ function omar(date) {
         `يوجد فرق ${f(Math.abs(closing.difference))} دينار ${closing.difference < 0 ? 'عجز' : 'زيادة'} بين الكاش المعدود (${f(closing.counted_cash)}) والمتوقع من الفواتير (${f(closing.expected_cash)}). مطلوب مراجعة مدير القسم.`));
     else out.push(finding('good', `الصندوق مطابق تماماً: ${f(closing.counted_cash)} د.أ.`));
   } else if (cash.expected > 0) out.push(finding('info', `الكاش المتوقع في الصندوق ${f(cash.expected)} د.أ — لم يتم إغلاق الصندوق بعد.`));
-  const disc = all(`SELECT category, AVG(amount) avg, COUNT(*) n FROM expenses WHERE date >= ? AND date < ? ${bf('branch_id')} GROUP BY category HAVING n >= 3`, [addDays(date, -60), date]);
+  // expenses: robust outlier test per category (median + MAD over 60 days) — one big past bill doesn't hide a new one
+  const hist = new Map();
+  for (const e of all(`SELECT category, amount FROM expenses WHERE date >= ? AND date < ? ${bf('branch_id')}`, [addDays(date, -60), date])) { if (!hist.has(e.category)) hist.set(e.category, []); hist.get(e.category).push(e.amount); }
   for (const e of all(`SELECT * FROM expenses WHERE date = ? ${bf('branch_id')}`, [date])) {
-    const base = disc.find((d) => d.category === e.category);
-    if (base && e.amount > base.avg * 2.2) out.push(finding('warn', `مصروف غير طبيعي: ${e.category} بقيمة ${f(e.amount)} د.أ (المعتاد ${f(base.avg)}).`));
+    const h = hist.get(e.category) || [];
+    if (h.length < 3) continue;
+    const med = median(h), z = robustZ(e.amount, h);
+    if (e.amount > med * 1.6 && (z > 3.5 || (!mad(h) && e.amount > med * 2)))
+      out.push(finding('warn', `مصروف غير طبيعي: ${e.category} بقيمة ${f(e.amount)} د.أ (المعتاد ${f(med)}، أعلى من نمطه بـ${f(Math.min(99, z))} انحراف).`, { expense_id: e.id }));
+  }
+  // revenue vs the same weekday of the last 6 weeks (only for a finished day)
+  if (date < today()) {
+    const same = [1, 2, 3, 4, 5, 6].map((w) => val(`SELECT COALESCE(SUM(total),0) FROM invoices WHERE status='issued' AND date(issued_at) = ? ${bf('branch_id')}`, [addDays(date, -7 * w)])).filter((x) => x > 0);
+    if (same.length >= 4) {
+      const z = robustZ(k.gross, trimOutliers(same)), med = median(same);
+      if ((z <= -2 && k.gross < med * 0.6) || k.gross < med * 0.4) out.push(finding('warn', `إيراد هذا اليوم ${f(k.gross)} د.أ أقل بوضوح من المعتاد لنفس اليوم (${f(med)} د.أ) — راجع إن كان هناك سبب (عطل، إغلاق، فواتير لم تُصدر).`));
+      else if (z >= 2 && k.gross > med * 1.5) out.push(finding('good', `إيراد هذا اليوم ${f(k.gross)} د.أ أعلى بوضوح من المعتاد لنفس اليوم (${f(med)} د.أ).`));
+    }
   }
   if (k.receivables > 0) out.push(finding('info', `إجمالي الذمم على العملاء ${f(k.receivables)} د.أ.`));
   return { summary: `صافي ربح تقديري ${f(k.net)} د.أ`, findings: out };
@@ -68,7 +83,7 @@ function youssef(date) {
   const ws = workerStats(addDays(date, -13) + ' 00:00:00', date + ' 23:59:59', B).filter((w) => w.jobs > 0);
   const out = [];
   if (tf.basedOnDays > 0 && tf.expectedCars > 0) {
-    out.push(finding('info', `بناءً على بيانات آخر ${tf.basedOnDays} أسابيع لنفس اليوم، نتوقع حوالي ${cnt(tf.expectedCars, 'سيارة', 'سيارتين', 'سيارات')} اليوم، والازدحام الأكبر بين الساعة ${hr(tf.peak.from)} و${hr(tf.peak.to)} (≈${Math.round(tf.peak.cars)} سيارة).`, { chart: tf.hours }));
+    out.push(finding('info', `بناءً على بيانات آخر ${tf.basedOnDays} أسابيع لنفس اليوم، نتوقع حوالي ${cnt(tf.expectedCars, 'سيارة', 'سيارتين', 'سيارات')} اليوم${tf.high > tf.low ? ` (غالباً بين ${Math.round(tf.low)} و${Math.round(tf.high)})` : ''}، والازدحام الأكبر بين الساعة ${hr(tf.peak.from)} و${hr(tf.peak.to)} (≈${Math.round(tf.peak.cars)} سيارة).`, { chart: tf.hours }));
     const washWorkers = val(`SELECT COUNT(*) FROM attendance a JOIN employees e ON e.id = a.employee_id WHERE a.date = ? AND e.dept='wash' AND a.status IN ('present','late') ${bf('e.branch_id')}`, [date]) || val(`SELECT COUNT(*) FROM employees WHERE dept='wash' AND active=1 ${bf('branch_id')}`);
     const avgWash = val(`SELECT AVG(l.duration_min) FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id WHERE l.dept='wash' AND l.duration_min > 0 AND l.created_at >= ? ${bf('i.branch_id')}`, [addDays(date, -30)]) || 25;
     const capacityPerHour = (washWorkers * 60) / avgWash / 1.4; // ~1.4 workers per car on average
@@ -78,7 +93,7 @@ function youssef(date) {
     else out.push(finding('good', `عدد العمال الحالي (${washWorkers} في المغسلة) يكفي لضغط الذروة المتوقع.`));
   } else out.push(finding('info', 'لا توجد بيانات كافية بعد للتنبؤ بالازدحام — يتحسن التنبؤ بعد أسبوعين من التشغيل.'));
   const acc = forecastAccuracy(date, B, 14);
-  if (acc.accuracy != null) out.push(finding(acc.accuracy >= 85 ? 'good' : 'info', `دقة توقعاتي لعدد السيارات خلال آخر ${cnt(acc.days, 'يوم', 'يومين', 'أيام')} = ${f(acc.accuracy)}% (متوسط الخطأ ${f(acc.mape)}%) — مقارنة كل توقع مع العدد الفعلي.`, { accuracy: acc }));
+  if (acc.accuracy != null) out.push(finding(acc.accuracy >= 85 ? 'good' : 'info', `${acc.naiveMape != null && acc.naiveMape > acc.mape ? `النموذج الذي اخترته تلقائياً لهذا الفرع (${tf.modelName || "متوسط نفس اليوم"}) أخطأ بمتوسط ${f(acc.mape)}% مقابل ${f(acc.naiveMape)}% لو اعتمدنا رقم الأسبوع الماضي فقط. ` : ''}دقة توقعاتي لعدد السيارات خلال آخر ${cnt(acc.days, 'يوم', 'يومين', 'أيام')} = ${f(acc.accuracy)}% (متوسط الخطأ ${f(acc.mape)}%) — مقارنة كل توقع مع العدد الفعلي.`, { accuracy: acc }));
   out.push(finding('info', `دخل اليوم ${cnt(k.cars, 'سيارة', 'سيارتان', 'سيارات')} (أمس ${k.carsY})، متوسط الفاتورة ${f(k.avgTicket)} د.أ.`));
   const slow = ws.filter((w) => w.speed_ratio && w.speed_ratio > 1.3 && w.jobs >= 5);
   for (const w of slow.slice(0, 2)) out.push(finding('warn', `${w.name} (${deptName(w.dept)}) يستغرق ${Math.round((w.speed_ratio - 1) * 100)}% أطول من الوقت القياسي للخدمة — يحتاج تدريب أو مراجعة.`));
@@ -116,14 +131,17 @@ function ahmad() {
 
 function layan(date) {
   const wow = weekOverWeek(date, B);
+  const hist = deptWeeklyHistory(date, 4, B);
+  const unusual = (d) => { const h = (hist[d.code] || []).concat(d.lastWeek).filter((x) => x > 0); return h.length < 3 || d.thisWeek < mean(h) - std(h); };
   const out = [];
   const offers = [];
   for (const d of wow) {
-    if (d.lastWeek > 20 && d.change != null && d.change <= -15) {
+    if (d.lastWeek > 20 && d.change != null && d.change <= -15 && unusual(d)) {
       const offer = OFFER_IDEAS[d.code] || { title: `عرض ${d.name}`, body: 'خصم 10% هذا الأسبوع' };
       out.push(finding('warn', `مبيعات ${d.name} منخفضة ${Math.abs(Math.round(d.change))}% هذا الأسبوع (${f(d.thisWeek)} مقابل ${f(d.lastWeek)} د.أ). جهزت عرضاً ترويجياً وتصميماً للنشر على فيسبوك وإنستغرام.`, { dept: d.code }));
       offers.push({ dept: d.code, deptName: d.name, ...offer });
-    } else if (d.change != null && d.change >= 15 && d.thisWeek > 20) out.push(finding('good', `${d.name} مرتفعة ${Math.round(d.change)}% عن الأسبوع الماضي.`));
+    } else if (d.change != null && d.change <= -15 && d.lastWeek > 20) out.push(finding('info', `${d.name} أقل ${Math.abs(Math.round(d.change))}% من الأسبوع الماضي، لكنه ضمن التذبذب الطبيعي لآخر 5 أسابيع — لا حاجة لعرض الآن.`));
+    else if (d.change != null && d.change >= 15 && d.thisWeek > 20) out.push(finding('good', `${d.name} مرتفعة ${Math.round(d.change)}% عن الأسبوع الماضي.`));
   }
   const ins = customerInsights(B);
   if (ins.lapsed.length) {
@@ -195,10 +213,18 @@ function zaid(date) {
   if (rec.cameraEntries) {
     if (rec.unmatched.length)
       out.push(finding(rec.pending ? 'warn' : 'info', `الكاميرات سجلت ${cnt(rec.cameraEntries, 'سيارة', 'سيارتين', 'سيارات')} مقابل ${cnt(rec.invoices, 'فاتورة', 'فاتورتين', 'فواتير')}. يوجد ${cnt(rec.unmatched.length, 'سيارة', 'سيارتان', 'سيارات')} بدون فاتورة (${rec.pending} بانتظار المراجعة). لا تُعتبر مخالفة قبل مراجعة السبب.`));
-    if (rec.likelyMisreads) out.push(finding('info', `${cnt(rec.likelyMisreads, 'فرق واحد', 'فرقان', 'فروقات')} على الأغلب خطأ قراءة كاميرا: اللوحة المقروءة تختلف برقم واحد عن سيارة لها فاتورة — صحّح القراءة من صفحة المطابقة.`));
-    else out.push(finding('good', `مطابقة كاملة: ${rec.cameraEntries} سيارة بالكاميرا و${rec.invoices} فاتورة.`));
+    if (rec.unmatched.length && rec.likelyMisreads) out.push(finding('info', `${cnt(rec.likelyMisreads, 'فرق واحد', 'فرقان', 'فروقات')} على الأغلب خطأ قراءة كاميرا: اللوحة المقروءة تختلف برقم واحد عن سيارة لها فاتورة — صحّح القراءة من صفحة المطابقة.`));
+    if (!rec.unmatched.length) out.push(finding('good', `مطابقة كاملة: ${rec.cameraEntries} سيارة بالكاميرا و${rec.invoices} فاتورة.`));
   } else out.push(finding('info', 'لا توجد قراءات كاميرا اليوم — تأكد من اتصال الكاميرات.'));
   for (const v of an.voidsByUser.filter((v) => v.n >= 3)) out.push(finding('warn', `تم إلغاء ${cnt(v.n, 'فاتورة', 'فاتورتين', 'فواتير')} بواسطة ${v.name} خلال 7 أيام بقيمة ${f(v.t)} د.أ — راجع الأسباب في سجل التدقيق.`));
+  const du = discountByUser(addDays(date, -29) + ' 00:00:00', date + ' 23:59:59', B).filter((u) => u.n >= 10);
+  if (du.length >= 3) {
+    const shares = du.map((u) => u.share), med = median(shares);
+    for (const u of du) {
+      const z = robustZ(u.share, shares);
+      if (z > 3 && u.share > Math.max(10, med * 2)) out.push(finding('warn', `${u.name} يعطي خصماً في ${f(u.share)}% من فواتيره خلال 30 يوماً مقابل ${f(med)}% لبقية الزملاء (مجموع ${f(u.total)} د.أ) — يستحق المراجعة، وقد يكون له سبب مقبول.`, { user_id: u.id }));
+    }
+  }
   if (an.bigDiscounts.length) out.push(finding('warn', `${cnt(an.bigDiscounts.length, 'فاتورة', 'فاتورتان', 'فواتير')} بخصم مرتفع خلال الأسبوع (أعلاها ${an.bigDiscounts[0].number} بخصم ${f(an.bigDiscounts[0].discount)} د.أ، أصدرها: ${an.bigDiscounts[0].issued_by || '—'}).`));
   if (an.afterHours.length) out.push(finding('alert', `${cnt(an.afterHours.length, 'عملية حساسة', 'عمليتان حساستان', 'عمليات حساسة')} (إلغاء/حذف/تسوية) تمت خارج ساعات العمل.`));
   if (an.adjustments.length) out.push(finding('info', `${cnt(an.adjustments.length, 'تسوية مخزون', 'تسويتا مخزون', 'تسويات مخزون')} بالنقص هذا الأسبوع بقيمة ${f(Math.abs(an.adjustments.reduce((s, a) => s + a.value, 0)))} د.أ.`));

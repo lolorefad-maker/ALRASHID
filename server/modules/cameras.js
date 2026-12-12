@@ -6,7 +6,7 @@ import { all, one, insert, update, run, nowLocal, today, getSetting, DATA_DIR, r
 import { bad, notFound, num, str, required, HttpError, send } from '../core/http.js';
 import { perm, audit, sha256, randomToken, ownRow } from '../core/auth.js';
 import { normalizePlate } from '../lib/util.js';
-import { cameraReconciliation } from '../lib/analytics.js';
+import { cameraReconciliation, plateDistance } from '../lib/analytics.js';
 import { readPlateVision, llmAvailable } from '../lib/llm.js';
 import { openVisit } from './visits.js';
 import { stationRead, closeStaysForVisit, staysReport } from '../lib/stations.js';
@@ -46,9 +46,25 @@ function saveSnapshot(id, dataUrl) {
   return `/api/cameras/snapshot/${id}`;
 }
 
+/**
+ * A machine read that is NOT a registered car but is one digit away from exactly one registered car is far more likely
+ * a misread (dirt, a hidden digit) than a new customer. Returns that registered plate, or null.
+ */
+export function nearKnownPlate(p, branch) {
+  if (!p || one('SELECT 1 FROM vehicles WHERE plate = ? AND branch_id = ?', [p, branch])) return null;
+  const [code, number] = p.split('-');
+  const cands = all('SELECT DISTINCT plate FROM vehicles WHERE branch_id = ? AND (plate LIKE ? OR plate LIKE ?) LIMIT 400', [branch, code + '-%', '%-' + number])
+    .map((v) => v.plate).filter((x) => plateDistance(x, p) === 1);
+  return cands.length === 1 ? cands[0] : null;
+}
+
 export function ingestEvent(device, { plate, direction, at, confidence, image, image_url, engine, truth_plate, vehicle }) {
   let p = plate ? normalizePlate(plate) : null;
   if (p && !PLATE_RE.test(p)) p = null; // unreadable / malformed → counted as anonymous entry
+  if (p && engine !== 'manual') {
+    const near = nearKnownPlate(p, device.branch_id);
+    if (near) { confidence = Math.min(confidence == null ? 1 : num(confidence), 0.45); vehicle = { ...(vehicle || {}), near_plate: near }; } // → no automatic job card; reception confirms
+  }
   const zone = device.zone && device.zone !== 'gate' ? device.zone : 'gate';
   const dir = direction === 'out' ? 'out' : direction === 'in' ? 'in' : direction === 'both' ? 'both' : device?.direction || 'in';
   const when = at ? String(at).replace('T', ' ').slice(0, 19) : nowLocal();

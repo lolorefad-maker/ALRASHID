@@ -77,5 +77,14 @@ console.log('5) low-confidence read');
 const low = (await detect(rnd(), 0.4)).data;
 ok(!low.visit, 'a 40%-confidence read is counted but does NOT open a job card automatically');
 
+// a read that is one digit away from exactly one REGISTERED car (and is not registered itself) is treated as a likely misread
+const REG = '5' + String(Math.floor(Math.random() * 10)) + '-' + String(10000 + Math.floor(Math.random() * 89999)); // codes 50–59: unused by the demo data
+const regVisit = (await cashier('/visits', { plate: REG })).data; // reception registers the car
+const OFF = REG.slice(0, -1) + ((Number(REG.slice(-1)) + 5) % 10);
+const nr = (await detect(OFF, 0.97, REG)).data;
+ok(regVisit?.visit_id && !nr.visit, `${OFF} is one digit from registered ${REG} → no automatic job card even at 97% (reception confirms)`);
+const fresh = rnd().replace(/^\d+/, '5' + String(Math.floor(Math.random() * 10)));
+ok((await detect(fresh, 0.97)).data.visit, `a brand-new car ${fresh} still opens its job card automatically`);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
