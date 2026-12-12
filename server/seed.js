@@ -49,6 +49,7 @@ function seedCatalog() {
   const sizes = { small: 1, sedan: 1.15, suv: 1.5, van: 1.8, truck: 1.7 };
   for (const [sz, m] of Object.entries(sizes)) {
     S('wash', 'غسيل خارجي', round3(3 * m), Math.round(15 * m), sz);
+    S('wash', 'غسيل داخلي فقط', round3(3.5 * m), Math.round(20 * m), sz);
     S('wash', 'غسيل داخلي وخارجي', round3(5.5 * m), Math.round(30 * m), sz);
     S('wash', 'غسيل VIP مع تلميع', round3(11 * m), Math.round(60 * m), sz);
   }

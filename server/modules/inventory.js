@@ -2,7 +2,7 @@
 import { all, one, insert, update, run, tx, round3, parseJSON, nowLocal } from '../core/db.js';
 import { bad, notFound, forbidden, num, str, required } from '../core/http.js';
 import { perm, can, canDept, deptLimited, audit, requireAuth, ownRow } from '../core/auth.js';
-import { dateRange } from '../lib/util.js';
+import { dateRange, cleanImage, withImageUrl } from '../lib/util.js';
 import { stockForecast } from '../lib/analytics.js';
 
 export const CATEGORIES = {
@@ -24,7 +24,7 @@ export function moveStock({ item_id, type, qty, unit_cost, ref_type, ref_id, use
   return insert('stock_moves', { item_id, type, qty: q, unit_cost: unit_cost ?? it.cost, ref_type, ref_id, user_id, note });
 }
 
-const itemCols = ['sku', 'barcode', 'name', 'dept', 'category', 'unit', 'cost', 'price', 'reorder_level', 'attrs', 'warranty_months', 'supplier_id', 'active'];
+const itemCols = ['sku', 'barcode', 'name', 'dept', 'category', 'unit', 'cost', 'price', 'reorder_level', 'attrs', 'warranty_months', 'supplier_id', 'active', 'image'];
 function cleanItem(b) {
   const o = {};
   for (const k of itemCols) if (b[k] !== undefined) o[k] = b[k];
@@ -34,6 +34,7 @@ function cleanItem(b) {
   if (o.active !== undefined) o.active = o.active ? 1 : 0;
   if (o.sku === '') o.sku = null;
   if (o.barcode !== undefined) o.barcode = String(o.barcode || '').replace(/\s+/g, '') || null;
+  if ('image' in o) { o.image = cleanImage(o.image); if (o.image === undefined) delete o.image; }
   if (o.supplier_id === '') o.supplier_id = null;
   return o;
 }
@@ -48,7 +49,7 @@ export default (r) => {
     if (ctx.query.low) w.push('i.qty <= i.reorder_level');
     const rows = all(
       `SELECT i.*, s.name supplier_name FROM items i LEFT JOIN suppliers s ON s.id = i.supplier_id WHERE ${w.join(' AND ')} ORDER BY i.dept, i.category, i.name`, p
-    ).map((x) => ({ ...x, attrs: parseJSON(x.attrs, {}) }));
+    ).map((x) => withImageUrl({ ...x, attrs: parseJSON(x.attrs, {}) }, 'item'));
     if (!can(ctx.user, 'costs.view')) rows.forEach((x) => delete x.cost);
     return deptLimited(ctx.user) ? rows.filter((x) => canDept(ctx.user, x.dept)) : rows;
   });

@@ -1,4 +1,4 @@
-import { api, html, icon, $, $$, on, money, state, can, table, bindRows, fdt, qs, setQs, modal, formData, toast, errToast, confirmBox, deptChip, esc } from '../lib.js';
+import { api, html, icon, $, $$, on, money, state, can, table, bindRows, fdt, qs, setQs, modal, formData, toast, errToast, confirmBox, deptChip, esc, picImg, picOf, imageField, bindImageField } from '../lib.js';
 import { reloadMeta } from '../app.js';
 
 export default async function (el, _, { setSub }) {
@@ -123,7 +123,7 @@ export default async function (el, _, { setSub }) {
       setSub(`${rows.length} خدمة — تغيير السعر يُسجل في سجل التدقيق`);
       el.innerHTML = String(html`${head}<div class="row mb"><span class="grow"></span><button class="btn primary" data-new-svc>${icon('plus')} خدمة جديدة</button></div>
         <div class="card">${table([
-          { label: 'الخدمة', render: (r) => html`<b>${r.name}</b>${!r.active ? html` <span class="badge">موقوفة</span>` : ''}` }, { label: 'القسم', render: (r) => deptChip(r.dept) },
+          { label: 'الخدمة', render: (r) => html`<div class="row" style="gap:10px">${picImg(r, 40)}<b>${r.name}</b>${!r.active ? html` <span class="badge">موقوفة</span>` : ''}</div>` }, { label: 'القسم', render: (r) => deptChip(r.dept) },
           { label: 'نوع السيارة', render: (r) => (r.size_class ? state.meta.sizeClasses[r.size_class] : html`<span class="faint">الكل</span>`) },
           { label: 'المدة القياسية', n: true, render: (r) => (r.est_minutes ? r.est_minutes + ' د' : '—') },
           { label: 'تكلفة العمالة', n: true, render: (r) => money(r.labor_cost, 3) }, { label: 'السعر', n: true, render: (r) => html`<b>${money(r.price, 3)}</b>` },
@@ -202,9 +202,11 @@ export default async function (el, _, { setSub }) {
         <label class="field"><span>السعر (د.أ)</span><input class="input" name="price" value="${sv.price ?? ''}" inputmode="decimal"></label>
         <label class="field"><span>المدة القياسية (دقيقة)</span><input class="input" name="est_minutes" value="${sv.est_minutes ?? ''}" inputmode="numeric"></label>
         <label class="field"><span>تكلفة العمالة المباشرة (د.أ)</span><input class="input" name="labor_cost" value="${sv.labor_cost ?? 0}" inputmode="decimal"><small>اختياري — لحساب ربحية الخدمة بدقة</small></label>
+        ${imageField(sv.image, picOf({ ...sv, image: null }))}
         ${sv.id ? html`<label class="check"><input type="checkbox" name="active" ${sv.active ? 'checked' : ''}> فعّالة</label>` : ''}</form>`,
       footer: html`<button class="btn primary" data-save>حفظ</button><button class="btn ghost" data-close>إلغاء</button>`,
     });
+    bindImageField(m.el, picOf({ ...sv, image: null }));
     on(m.el, 'click', '[data-save]', async () => { try { const f = formData($('#sf', m.el)); if (sv.id) await api('/services/' + sv.id, { method: 'PUT', body: f }); else await api('/services', { method: 'POST', body: f }); m.close(); toast('تم الحفظ'); load(); } catch (e) { errToast(e); } });
   }
   function userModal(u = {}) {

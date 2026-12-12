@@ -1,6 +1,7 @@
 // Departments, settings, service catalog
 import { all, one, insert, update, allSettings, setSetting, getSetting, round3 } from '../core/db.js';
-import { bad, notFound, required, num, str } from '../core/http.js';
+import { bad, notFound, required, num, str, send } from '../core/http.js';
+import { cleanImage, withImageUrl } from '../lib/util.js';
 import { requireAuth, perm, audit, can, allowedBranches, ownRow, userBranches } from '../core/auth.js';
 import { DEPTS } from '../lib/analytics.js';
 import { branchEinvoice } from '../bootstrap.js';
@@ -53,16 +54,26 @@ export default (r) => {
   });
 
   // ---- services catalog ----
+  // product / service photos (same branch only)
+  r.get('/api/img/:kind/:id', requireAuth, (ctx) => {
+    const table = { item: 'items', service: 'services' }[ctx.params.kind];
+    if (!table) throw notFound();
+    const row = ownRow(table, Number(ctx.params.id), ctx);
+    const m = /^data:(image\/[a-z+]+);base64,(.+)$/.exec(row.image || '');
+    if (!m) throw notFound();
+    const buf = Buffer.from(m[2], 'base64');
+    return send(ctx.res, 200, buf, { 'Content-Type': m[1], 'Cache-Control': 'private, max-age=31536000, immutable' });
+  });
   r.get('/api/services', requireAuth, (ctx) => {
     const where = ctx.query.all ? '' : 'AND s.active = 1';
-    return all(`SELECT s.* FROM services s WHERE s.branch_id = ? ${where} ORDER BY s.dept, s.name, s.size_class`, [ctx.branch]);
+    return all(`SELECT s.* FROM services s WHERE s.branch_id = ? ${where} ORDER BY s.dept, s.name, s.size_class`, [ctx.branch]).map((s) => withImageUrl(s, 'service'));
   });
   r.post('/api/services', perm('settings.manage', 'inventory.manage'), (ctx) => {
     const b = ctx.body;
     required(b, ['dept', 'name']);
     const id = insert('services', {
       branch_id: ctx.branch, dept: b.dept, name: str(b.name, 120), size_class: b.size_class || null, price: round3(num(b.price)),
-      est_minutes: num(b.est_minutes), labor_cost: round3(num(b.labor_cost)), active: 1,
+      est_minutes: num(b.est_minutes), labor_cost: round3(num(b.labor_cost)), active: 1, image: cleanImage(b.image) ?? null,
     });
     audit(ctx, 'create', 'service', id, { summary: `خدمة جديدة: ${b.name}`, after: b });
     return { id };
@@ -75,8 +86,10 @@ export default (r) => {
       name: b.name, dept: b.dept, size_class: b.size_class === '' ? null : b.size_class,
       price: b.price == null ? undefined : round3(num(b.price)), est_minutes: b.est_minutes == null ? undefined : num(b.est_minutes),
       labor_cost: b.labor_cost == null ? undefined : round3(num(b.labor_cost)), active: b.active === undefined ? undefined : b.active ? 1 : 0,
+      image: cleanImage(b.image),
     });
-    const after = one('SELECT * FROM services WHERE id = ?', [id]);
+    const after = withImageUrl(one('SELECT * FROM services WHERE id = ?', [id]), 'service');
+    if (before.image) withImageUrl(before, 'service');
     audit(ctx, 'update', 'service', id, { summary: `تعديل خدمة: ${before.name}${before.price !== after.price ? ` (السعر ${before.price} ← ${after.price})` : ''}`, before, after });
     return after;
   });

@@ -5,7 +5,7 @@ import { bad, notFound, num, str } from '../core/http.js';
 import { perm, can, canDept, deptLimited, userDepts, audit, ownRow } from '../core/auth.js';
 import { buildLine, recalc, issueInvoice } from './invoices.js';
 import { DEPTS } from '../lib/analytics.js';
-import { latinDigits } from '../lib/util.js';
+import { latinDigits, withImageUrl } from '../lib/util.js';
 
 const cleanCode = (c) => latinDigits(String(c || '')).replace(/\s+/g, '').trim();
 
@@ -53,9 +53,9 @@ export default (r) => {
   r.get('/api/pos/catalog', perm('invoices.issue', 'invoices.create'), (ctx) => {
     const depts = DEPTS(ctx.branch).map((d) => d.code).filter((d) => canDept(ctx.user, d));
     const inList = depts.map((d) => `'${d}'`).join(',') || "''";
-    const items = all(`SELECT id, sku, barcode, name, dept, category, unit, price, qty, attrs FROM items WHERE branch_id = ? AND active = 1 AND price > 0 AND dept IN (${inList}) ORDER BY dept, category, name`, [ctx.branch])
-      .map((i) => ({ ...i, attrs: parseJSON(i.attrs, {}), type: 'item' }));
-    const services = all(`SELECT id, dept, name, price, size_class FROM services WHERE branch_id = ? AND active = 1 AND dept = 'cafe' ORDER BY name`, [ctx.branch]).map((s) => ({ ...s, type: 'service' }));
+    const items = all(`SELECT id, sku, barcode, name, dept, category, unit, price, qty, attrs, image FROM items WHERE branch_id = ? AND active = 1 AND price > 0 AND dept IN (${inList}) ORDER BY dept, category, name`, [ctx.branch])
+      .map((i) => withImageUrl({ ...i, attrs: parseJSON(i.attrs, {}), type: 'item' }, 'item'));
+    const services = all(`SELECT id, dept, name, price, size_class, image FROM services WHERE branch_id = ? AND active = 1 AND dept = 'cafe' ORDER BY name`, [ctx.branch]).map((s) => withImageUrl({ ...s, type: 'service' }, 'service'));
     return { depts, items, services };
   });
 

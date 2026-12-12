@@ -1,5 +1,5 @@
 // Point of sale / cashier: cafeteria + counter sales. Barcode scanner (USB/Bluetooth), phone camera scan, or tap a product.
-import { api, html, icon, $, $$, on, money, qty, deptChip, dept, state, can, toast, errToast, modal, PAY, listenScanner, cameraScan, cameraScanSupported, DEPT_ICON, ftime, empty, esc, isMeasured, askQty } from '../lib.js';
+import { api, html, icon, $, $$, on, money, qty, deptChip, dept, state, can, toast, errToast, modal, PAY, listenScanner, cameraScan, cameraScanSupported, DEPT_ICON, ftime, empty, esc, isMeasured, askQty, picImg } from '../lib.js';
 import { printReceipt } from './jobcard.js';
 
 const CAT_AR = { grease: 'شحوم', weights: 'رصاص ترصيص', drink: 'مشروبات', hot_drink: 'ساخن', snack: 'سناكات', food: 'مأكولات', accessory: 'إكسسوارات', oil: 'زيوت', filter: 'فلاتر', part: 'قطع', battery: 'بطاريات', tire: 'إطارات', consumable: 'استهلاكي', cafe_supply: 'مستلزمات', other: 'أخرى' };
@@ -26,7 +26,7 @@ export default async function (el, _, { setSub }) {
         </div>
         <div class="seg" style="align-self:flex-start">${[{ code: '', name: 'الكل' }, ...cat.depts.map(dept)].map((d) => html`<button data-f="${d.code}" class="${filter === d.code ? 'on' : ''}">${d.code ? icon(DEPT_ICON[d.code] || 'box', 'sm') : ''} ${d.name}</button>`)}</div>
         <div class="pos-grid">${list.length ? list.map((p) => html`<button class="pos-tile" data-add="${p.key}" style="--dc:${dept(p.dept).color}" ${p.type === 'item' && p.qty <= 0 ? 'data-out' : ''}>
-          <span class="ic-box">${icon(p.type === 'service' ? 'coffee' : DEPT_ICON[p.dept] || 'box')}</span>
+          ${picImg(p, 84)}
           <b>${p.name}</b>
           <span class="row" style="gap:6px;justify-content:space-between;width:100%"><span class="num b">${money(p.price, 3)}${p.type === 'item' && isMeasured(p.unit) ? html`<small class="muted"> / ${p.unit}</small>` : ''}</span>${p.type === 'item' ? html`<span class="xs ${p.qty <= 0 ? 'c-bad' : 'muted'}">${p.qty <= 0 ? 'نفد' : qty(p.qty)}</span>` : html`<span class="xs muted">تحضير</span>`}</span>
         </button>`) : html`<div class="card" style="grid-column:1/-1">${empty('لا توجد أصناف — أضفها من المخزون أو باستيراد Excel')}</div>`}</div>

@@ -1,7 +1,7 @@
 // Job card / invoice: department-specific forms, worker timing, issuing, payment, void, print
 import {
   api, html, raw, icon, $, $$, on, listenScanner, cameraScan, cameraScanSupported, plate, money, qty, deptChip, dept, state, can, canDept, toast, errToast, modal, confirmBox,
-  ftime, fdt, mins, PAY, DEPT_ICON, formData, empty, esc, fdate, addDays, today, isMeasured, askQty, parseQty,
+  ftime, fdt, mins, PAY, DEPT_ICON, formData, empty, esc, fdate, addDays, today, isMeasured, askQty, parseQty, picImg, carPic,
 } from '../lib.js';
 
 let cache = { services: null, items: null, employees: null };
@@ -231,34 +231,34 @@ export default async function (el, [id], { setTitle, setSub }) {
     const durField = html`<label class="field"><span>مدة العمل (دقيقة)</span><input class="input" name="duration_min" inputmode="numeric" placeholder="أو استخدم زر بدء/إنهاء"></label>`;
     // items sold by kilo/litre (grease, balancing lead…): tap → type the amount ("كيلو وربع") → priced automatically
     const weighed = its.filter((i) => isMeasured(i.unit) && !['oil', 'consumable'].includes(i.category));
-    const weighSec = weighed.length ? html`<div class="field"><span>مواد بالكيلو — اضغط على المادة واكتب الكمية (كيلو وربع، ربع كيلو، 250 غرام…)</span><div class="pick-list" id="weigh">${weighed.map((i) => html`<button type="button" data-weigh="${i.id}"><b>${i.name}</b><small data-wl>${money(i.price, 3)} د.أ/${i.unit} · متوفر ${qty(i.qty)}</small></button>`)}</div></div>` : '';
+    const weighSec = weighed.length ? html`<div class="field"><span>مواد بالكيلو — اضغط على المادة واكتب الكمية (كيلو وربع، ربع كيلو، 250 غرام…)</span><div class="pick-list pics" id="weigh">${weighed.map((i) => html`<button type="button" data-weigh="${i.id}">${picImg(i, 64)}<b>${i.name}</b><small data-wl>${money(i.price, 3)} د.أ/${i.unit} · متوفر ${qty(i.qty)}</small></button>`)}</div></div>` : '';
     let body;
     if (code === 'wash') {
-      const list = svc.filter((s) => !s.size_class || s.size_class === size);
+      const list = washSort(svc.filter((s) => !s.size_class || s.size_class === size));
       body = html`<div class="form">
-        <div class="field"><span>نوع السيارة</span><div class="seg" data-size>${Object.entries(state.meta.sizeClasses).map(([k, v]) => html`<button type="button" data-v="${k}" class="${k === size ? 'on' : ''}">${v}</button>`)}</div></div>
-        <div class="field"><span>الخدمات (اختر واحدة أو أكثر)</span><div class="pick-list" id="svcs">${svcButtons(list)}</div></div>
+        <div class="field"><span>حجم السيارة</span><div class="size-pics" data-size>${Object.entries(state.meta.sizeClasses).map(([k, v]) => html`<button type="button" data-v="${k}" class="${k === size ? 'on' : ''}"><img src="${carPic(k)}" alt="">${v}</button>`)}</div></div>
+        <div class="field"><span>نوع الغسيل (اختر واحدة أو أكثر)</span><div class="pick-list pics" id="svcs">${svcButtons(list)}</div></div>
         <div class="form cols2">${workerSel}${durField}</div>
-        <div class="field"><span>المواد المستهلكة</span><div class="form cols3" id="cons">${its.filter((i) => i.category === 'consumable').map((i) => html`<label class="field"><small>${i.name} (${i.unit})</small><input class="input" data-cons="${i.id}" inputmode="decimal" placeholder="0"></label>`)}</div><small>تُخصم تلقائياً من المخزون عند إصدار الفاتورة وتدخل في تكلفة الخدمة.</small></div>
+        <div class="field"><span>المواد المستهلكة</span><div class="form cols3" id="cons">${its.filter((i) => i.category === 'consumable').map((i) => html`<label class="field"><small class="row" style="gap:6px">${picImg(i, 28)}${i.name} (${i.unit})</small><input class="input" data-cons="${i.id}" inputmode="decimal" placeholder="0"></label>`)}</div><small>تُخصم تلقائياً من المخزون عند إصدار الفاتورة وتدخل في تكلفة الخدمة.</small></div>
       </div>`;
     } else if (code === 'tires') {
       body = html`<div class="form">
-        <div class="field"><span>الإطارات (من المخزون)</span><div class="pick-list" data-single="tire">${its.filter((i) => i.category === 'tire').map((i) => html`<button type="button" data-item="${i.id}"><b>${i.name}</b><small>${money(i.price)} د.أ · متوفر ${qty(i.qty)}</small></button>`)}</div></div>
+        <div class="field"><span>الإطارات (من المخزون)</span><div class="pick-list pics" data-single="tire">${its.filter((i) => i.category === 'tire').map((i) => html`<button type="button" data-item="${i.id}">${picImg(i, 64)}<b>${i.name}</b><span class="price">${money(i.price)} د.أ</span><small>متوفر ${qty(i.qty)}</small></button>`)}</div></div>
         <div class="form cols3"><label class="field"><span>عدد الإطارات</span><input class="input" name="tire_qty" value="4" inputmode="numeric"></label>
           <label class="field"><span>سعر البيع للإطار</span><input class="input" name="tire_price" inputmode="decimal" placeholder="حسب الصنف"></label>
           <label class="field"><span>المقاس</span><input class="input" name="tire_size" dir="ltr" placeholder="205/55R16"></label></div>
-        <div class="field"><span>خدمات البناشر</span><div class="pick-list" id="svcs">${svcButtons(svc)}</div></div>
+        <div class="field"><span>خدمات البناشر</span><div class="pick-list pics" id="svcs">${svcButtons(svc)}</div></div>
         ${weighSec}
         <div class="form cols2">${workerSel}${durField}</div>
       </div>`;
     } else if (code === 'oil') {
       body = html`<div class="form">
-        <div class="field"><span>نوع الزيت</span><div class="pick-list" data-single="oil">${its.filter((i) => i.category === 'oil').map((i) => html`<button type="button" data-item="${i.id}"><b>${i.name}</b><small>${money(i.price)} د.أ/لتر · متوفر ${qty(i.qty)}</small></button>`)}</div></div>
+        <div class="field"><span>نوع الزيت</span><div class="pick-list pics" data-single="oil">${its.filter((i) => i.category === 'oil').map((i) => html`<button type="button" data-item="${i.id}">${picImg(i, 64)}<b>${i.name}</b><span class="price">${money(i.price)} د.أ/لتر</span><small>متوفر ${qty(i.qty)}</small></button>`)}</div></div>
         <div class="form cols3"><label class="field"><span>الكمية (لتر)</span><input class="input" name="oil_qty" value="${size === 'suv' || size === 'truck' ? 6 : 4}" inputmode="decimal"></label>
           <label class="field"><span>عداد الكيلومترات الحالي</span><input class="input" name="odometer" value="${inv.visit_odometer || inv.vehicle_odometer || ''}" inputmode="numeric" dir="ltr"></label>
           <label class="field"><span>موعد التغيير القادم</span><input class="input" type="date" name="next_change_date" placeholder="تلقائي"><small>يُحسب تلقائياً حسب نوع الزيت إذا ترك فارغاً</small></label></div>
-        <div class="field"><span>الفلاتر</span><div class="pick-list" data-multi="filter">${its.filter((i) => i.category === 'filter').map((i) => html`<button type="button" data-item="${i.id}"><b>${i.name}</b><small>${money(i.price)} د.أ · متوفر ${qty(i.qty)}</small></button>`)}</div></div>
-        <div class="field"><span>الخدمات</span><div class="pick-list" id="svcs">${svcButtons(svc, svc.find((s) => s.name.includes('غيار زيت') && !s.name.includes('جير'))?.id)}</div></div>
+        <div class="field"><span>الفلاتر</span><div class="pick-list pics" data-multi="filter">${its.filter((i) => i.category === 'filter').map((i) => html`<button type="button" data-item="${i.id}">${picImg(i, 64)}<b>${i.name}</b><span class="price">${money(i.price)} د.أ</span><small>متوفر ${qty(i.qty)}</small></button>`)}</div></div>
+        <div class="field"><span>الخدمات</span><div class="pick-list pics" id="svcs">${svcButtons(svc, svc.find((s) => s.name.includes('غيار زيت') && !s.name.includes('جير'))?.id)}</div></div>
         ${weighSec}
         <div class="form cols2">${workerSel}${durField}</div>
       </div>`;
@@ -266,15 +266,17 @@ export default async function (el, [id], { setTitle, setSub }) {
       body = html`<div class="form">
         <label class="field"><span>نوع العطل</span><select class="input" name="fault_type">${state.meta.settings.fault_types.map((f) => html`<option>${f}</option>`)}</select></label>
         <label class="field"><span>وصف العطل والإصلاح</span><input class="input" name="repair_notes" placeholder="مثال: تبديل ريليه المروحة"></label>
-        <div class="field"><span>الخدمات / أجرة العمل</span><div class="pick-list" id="svcs">${svcButtons(svc)}</div></div>
+        <div class="field"><span>الخدمات / أجرة العمل</span><div class="pick-list pics" id="svcs">${svcButtons(svc)}</div></div>
         <div class="form cols2"><label class="field"><span>أجرة عمل إضافية (د.أ)</span><input class="input" name="labor" inputmode="decimal" placeholder="0"></label>${durField}</div>
-        <div class="field"><span>القطع المستخدمة</span><div class="col" id="parts">${its.filter((i) => i.category !== 'consumable').map((i) => html`<div class="row"><span class="grow small">${i.name} <span class="muted">— ${money(i.price)} د.أ · متوفر ${qty(i.qty)}${i.warranty_months ? ` · كفالة ${i.warranty_months} شهر` : ''}</span></span><input class="input" style="width:80px" data-part="${i.id}" inputmode="decimal" placeholder="0"></div>`)}</div></div>
+        <div class="field"><span>القطع المستخدمة</span><div class="part-grid" id="parts">${its.filter((i) => i.category !== 'consumable').map((i) => html`<div class="part-tile" data-pt="${i.id}">${picImg(i, 76)}<b>${i.name}</b><span class="price">${money(i.price)} د.أ${isMeasured(i.unit) ? '/' + i.unit : ''}</span><small>متوفر ${qty(i.qty)}${i.warranty_months ? ` · كفالة ${i.warranty_months} شهر` : ''}</small>
+          <div class="row qty-step"><button type="button" class="btn xs icon" data-pm="-">−</button><input class="input" data-part="${i.id}" placeholder="0" autocomplete="off"><button type="button" class="btn xs icon" data-pm="+">+</button></div></div>`)}</div><div hidden>${its.filter(() => false).map((i) => html`<div class="row part-row">${picImg(i, 44)}<span class="grow small">${i.name} <span class="muted">— ${money(i.price)} د.أ · متوفر ${qty(i.qty)}${i.warranty_months ? ` · كفالة ${i.warranty_months} شهر` : ''}</span></span><input class="input" style="width:80px" data-part="${i.id}" inputmode="decimal" placeholder="0"></div>`)}</div></div>
         <div class="form cols2">${workerSel}</div>
       </div>`;
     } else {
       body = html`<div class="form">
-        <div class="field"><span>الإكسسوارات (من المخزون)</span><div class="col" id="parts">${its.map((i) => html`<div class="row"><span class="grow small">${i.name} <span class="muted">— ${money(i.price)} د.أ · متوفر ${qty(i.qty)}${i.warranty_months ? ` · كفالة ${i.warranty_months} شهر` : ''}</span></span><input class="input" style="width:80px" data-part="${i.id}" inputmode="decimal" placeholder="0"></div>`)}</div></div>
-        <div class="field"><span>التركيب</span><div class="pick-list" id="svcs">${svcButtons(svc)}</div></div>
+        <div class="field"><span>الإكسسوارات (من المخزون)</span><div class="part-grid" id="parts">${its.map((i) => html`<div class="part-tile" data-pt="${i.id}">${picImg(i, 76)}<b>${i.name}</b><span class="price">${money(i.price)} د.أ${isMeasured(i.unit) ? '/' + i.unit : ''}</span><small>متوفر ${qty(i.qty)}${i.warranty_months ? ` · كفالة ${i.warranty_months} شهر` : ''}</small>
+          <div class="row qty-step"><button type="button" class="btn xs icon" data-pm="-">−</button><input class="input" data-part="${i.id}" placeholder="0" autocomplete="off"><button type="button" class="btn xs icon" data-pm="+">+</button></div></div>`)}</div><div hidden>${its.filter(() => false).map((i) => html`<div class="row part-row">${picImg(i, 44)}<span class="grow small">${i.name} <span class="muted">— ${money(i.price)} د.أ · متوفر ${qty(i.qty)}${i.warranty_months ? ` · كفالة ${i.warranty_months} شهر` : ''}</span></span><input class="input" style="width:80px" data-part="${i.id}" inputmode="decimal" placeholder="0"></div>`)}</div></div>
+        <div class="field"><span>التركيب</span><div class="pick-list pics" id="svcs">${svcButtons(svc)}</div></div>
         <div class="form cols2">${workerSel}${durField}</div>
       </div>`;
     }
@@ -283,6 +285,13 @@ export default async function (el, [id], { setTitle, setSub }) {
     on(m.el, 'click', '#svcs button', (e, b) => b.classList.toggle('on'));
     on(m.el, 'click', '[data-single] button', (e, b) => { $$('button', b.parentElement).forEach((x) => x !== b && x.classList.remove('on')); b.classList.toggle('on'); const it = its.find((i) => i.id == b.dataset.item); const sz = m.el.querySelector('[name=tire_size]'); if (sz && it?.attrs?.size) sz.value = it.attrs.size; });
     on(m.el, 'click', '[data-multi] button', (e, b) => b.classList.toggle('on'));
+    // picture tiles: tap the picture = +1, −/+ buttons, or type ("كيلو وربع" for kilo items)
+    const stepPart = (tile, d) => {
+      const inp = tile.querySelector('[data-part]'); const n = Math.max(0, Math.round(((parseQty(inp.value) || 0) + d) * 1000) / 1000);
+      inp.value = n ? String(n) : ''; tile.classList.toggle('on', n > 0);
+    };
+    on(m.el, 'click', '.part-tile', (e, t) => { if (e.target.closest('input')) return; const pm = e.target.closest('[data-pm]'); stepPart(t, pm?.dataset.pm === '-' ? -1 : 1); });
+    on(m.el, 'input', '.part-tile [data-part]', (e, i) => i.closest('.part-tile').classList.toggle('on', parseQty(i.value) > 0));
     on(m.el, 'click', '[data-weigh]', async (e, b) => {
       const it = its.find((i) => i.id == b.dataset.weigh);
       const n = await askQty({ name: it.name, unit: it.unit, price: it.price, initial: b.dataset.q || null });
@@ -291,8 +300,8 @@ export default async function (el, [id], { setTitle, setSub }) {
       b.querySelector('[data-wl]').textContent = `${qty(n)} ${it.unit} = ${money(n * it.price, 3)} د.أ`;
     });
     on(m.el, 'click', '[data-size] button', (e, b) => {
-      $$('[data-size] button', m.el).forEach((x) => x.classList.toggle('on', x === b));
-      $('#svcs', m.el).innerHTML = String(svcButtons(svc.filter((s) => !s.size_class || s.size_class === b.dataset.v)));
+      $$('[data-size] button', m.el).forEach((x) => x.classList.toggle('on', x === b)); // picture cards
+      $('#svcs', m.el).innerHTML = String(svcButtons(washSort(svc.filter((s) => !s.size_class || s.size_class === b.dataset.v))));
     });
     on(m.el, 'click', '[data-save]', async (e, btn) => {
       const f = {};
@@ -340,7 +349,10 @@ export default async function (el, [id], { setTitle, setSub }) {
       catch (err) { errToast(err); btn.disabled = false; }
     });
   }
-  const svcButtons = (list, preselect) => html`${list.map((s) => html`<button type="button" data-svc="${s.id}" class="${s.id === preselect ? 'on' : ''}"><b>${s.name}</b><small>${money(s.price)} د.أ${s.est_minutes ? ` · ${s.est_minutes} د` : ''}</small></button>`)}`;
+  // main wash types first (outside → inside only → both → VIP), then the extras
+  const WASH_ORDER = [/غسيل خارجي/, /داخلي فقط/, /داخلي وخارجي/, /VIP/];
+  const washSort = (list) => [...list].sort((a, b) => { const r = (x) => { const i = WASH_ORDER.findIndex((re) => re.test(x.name)); return i < 0 ? 9 : i; }; return r(a) - r(b) || a.price - b.price; });
+  const svcButtons = (list, preselect) => html`${list.map((s) => html`<button type="button" data-svc="${s.id}" class="${s.id === preselect ? 'on' : ''}">${picImg(s, 64)}<b>${s.name}</b><span class="price">${money(s.price)} د.أ</span>${s.est_minutes ? html`<small>${s.est_minutes} دقيقة</small>` : ''}</button>`)}`;
 
   async function editLine(l) {
     const { employees } = await catalogs();

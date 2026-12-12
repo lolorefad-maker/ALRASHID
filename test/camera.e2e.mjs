@@ -10,7 +10,8 @@ async function session(u, branch = 1) {
     .then(async (r) => ({ status: r.status, data: await r.json().catch(() => null) }));
 }
 const admin = await session('admin'), cashier = await session('cashier'), manager = await session('manager'), khalda = await session('khalda_mgr', 2);
-const rnd = () => String(10 + Math.floor(Math.random() * 40)) + '-' + String(10000 + Math.floor(Math.random() * 89999));
+// codes 70–79: no registered car there, so a random plate is never one digit from a real one (that read would be held back as a likely misread)
+const rnd = () => String(70 + Math.floor(Math.random() * 10)) + '-' + String(10000 + Math.floor(Math.random() * 89999));
 const [A, B, C] = [rnd(), rnd(), rnd()];
 const C_MISREAD = C.slice(0, -1) + ((Number(C.slice(-1)) + 1) % 10); // camera gets the last digit wrong
 const cam = (await admin('/cameras/devices')).data.find((d) => d.direction === 'in' && d.active);

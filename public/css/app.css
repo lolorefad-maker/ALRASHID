@@ -281,6 +281,26 @@ a.alert:hover { border-color: var(--line-2); }
 .pick-list button:hover { border-color: var(--faint); }
 .pick-list button.on { border-color: var(--gold); background: var(--gold-soft); box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 30%, transparent); }
 .pick-list button b { display: block; font-size: 13px; } .pick-list button small { color: var(--muted); }
+/* pictures */
+.pick-list.pics { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+.pick-list.pics button { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 10px 8px; }
+.pick-list.pics button img, .pic { border-radius: 14px; object-fit: cover; flex: none; }
+.pick-list.pics button b { font-size: 13px; line-height: 1.3; }
+.pick-list.pics button .price { font-weight: 800; font-size: 15px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.size-pics { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.size-pics button { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 2px solid var(--line); background: var(--card); border-radius: 14px; padding: 8px 4px; cursor: pointer; font: inherit; color: var(--ink); font-weight: 700; font-size: 13px; }
+.size-pics button img { width: 100%; max-width: 92px; height: auto; border-radius: 12px; }
+.size-pics button.on { border-color: var(--gold); background: var(--gold-soft); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 30%, transparent); }
+.part-row { align-items: center; gap: 10px; } .part-row img { border-radius: 10px; }
+.part-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.part-tile { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 5px; border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 10px 8px; cursor: pointer; user-select: none; }
+.part-tile b { font-size: 13px; line-height: 1.3; } .part-tile small { color: var(--muted); font-size: 11.5px; }
+.part-tile .price { font-weight: 800; font-size: 15px; font-variant-numeric: tabular-nums; }
+.part-tile .qty-step { gap: 4px; } .part-tile .qty-step .input { width: 56px; height: 30px; text-align: center; padding: 0 4px; }
+.part-tile.on { border-color: var(--gold); background: var(--gold-soft); box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 30%, transparent); }
+@media (max-width: 640px) { .part-grid { grid-template-columns: repeat(2, 1fr); } }
+.pos-tile .pic { width: 100%; height: 84px; object-fit: contain; background: var(--soft); border-radius: 12px; }
+@media (max-width: 640px) { .size-pics { grid-template-columns: repeat(3, 1fr); } .pick-list.pics { grid-template-columns: repeat(2, 1fr); } }
 
 /* AI office */
 .office { background: #12251E; border-radius: 18px; padding: 18px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;

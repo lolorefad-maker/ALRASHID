@@ -291,6 +291,50 @@ export function modal({ title, body, footer, size = '', onMount, onClose }) {
   setTimeout(() => ov.querySelector('input:not([type=hidden]),select,textarea')?.focus(), 30);
   return m;
 }
+// ---------- pictures (for staff who pick by picture) ----------
+/** the built-in drawing for a car size */
+export const carPic = (size) => `/img/pics/car-${['small', 'sedan', 'suv', 'van', 'truck'].includes(size) ? size : 'sedan'}.svg`;
+/** a service's / product's own photo, or the closest built-in drawing */
+export function picOf(x = {}) {
+  if (x.image) return x.image;
+  const n = x.name || '', c = x.category || '', d = x.dept || '';
+  const by = [
+    [/شامبو|شمع/, 'bottle'], [/داخلي فقط/, 'wash-int'], [/تظليل/, 'tint'], [/أرضيات|دواسات/, 'mats'], [/داخلي وخارجي/, 'wash-full'], [/VIP|تلميع(?! إطارات)/, 'wash-vip'], [/خارجي/, 'wash-ext'], [/محرك/, 'engine'], [/تلميع إطارات|ملمع إطارات/, 'tire-shine'], [/بخار|منظف داخلي/, 'steam'],
+    [/معطر/, 'freshener'],
+    [/ترصيص|ميزان/, 'balance'], [/رصاص/, 'lead'], [/بنشر/, 'tire-fix'], [/نيتروجين/, 'nitrogen'], [/زوايا|Alignment/i, 'alignment'], [/إطار/, 'tire'],
+    [/شحم|جريس/, 'grease'], [/فلتر/, 'filter'], [/زيت/, 'oil'], [/فحص 10|فحص نقاط/, 'check'],
+    [/بطارية/, 'battery'], [/كمبيوتر/, 'computer'], [/تكييف|مكيف/, 'ac'], [/لمبة|LED/, 'bulb'], [/كهرباء|ريليه|فيوز|بواجي/, 'electric'],
+    [/شاشة/, 'screen'], [/كاميرا|داش كام/, 'camera'], [/تظليل/, 'tint'], [/كسوة|مقاعد/, 'seat-cover'], [/أرضيات|دواسات/, 'mats'], [/حساسات/, 'sensor'], [/حامل جوال/, 'phone-holder'],
+    [/قهوة|شاي|نسكافيه|كابتشينو|مشروب/, 'cup'],
+  ].find(([re]) => re.test(n))?.[1];
+  const cat = { tire: 'tire', oil: 'oil', filter: 'filter', grease: 'grease', weights: 'lead', battery: 'battery', part: 'part', accessory: 'accessory', consumable: 'bottle', drink: 'cup', hot_drink: 'cup', snack: 'box', food: 'box' }[c];
+  const dep = { wash: 'wash-ext', tires: 'tire', oil: 'oil', electric: 'electric', accessories: 'accessory', cafe: 'cup' }[d];
+  return `/img/pics/${by || cat || dep || 'box'}.svg`;
+}
+export const picImg = (x, size = 56, cls = 'pic') => html`<img class="${cls}" src="${picOf(x)}" alt="" loading="lazy" width="${size}" height="${size}">`;
+/** photo field for a form: preview + choose/replace/remove; the browser shrinks the photo before saving (≈ 320px JPEG) */
+export function imageField(current, fallback) {
+  return html`<div class="field full img-field"><span>الصورة — تظهر للموظفين عند الاختيار (اختياري)</span>
+    <div class="row" style="gap:12px"><img data-img-prev src="${current || fallback}" alt="" width="84" height="84" style="border-radius:14px;object-fit:cover;background:var(--soft)">
+      <div class="col" style="gap:6px"><label class="btn sm">${icon('camera', 'sm')} اختيار صورة أو تصوير<input type="file" accept="image/*" capture="environment" data-img-file hidden></label>
+        <button type="button" class="btn xs ghost" data-img-clear>بدون صورة (الرسمة التلقائية)</button>
+        <input type="hidden" name="image" value="${current || ''}"></div></div></div>`;
+}
+export function bindImageField(root, fallback) {
+  const file = root.querySelector('[data-img-file]'), prev = root.querySelector('[data-img-prev]'), hid = root.querySelector('input[name=image]');
+  if (!file) return;
+  file.addEventListener('change', async () => {
+    const f = file.files[0]; if (!f) return;
+    try {
+      const bmp = await createImageBitmap(f);
+      const k = Math.min(1, 320 / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+      const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+      hid.value = c.toDataURL('image/jpeg', 0.82); prev.src = hid.value;
+    } catch { toast('تعذر قراءة الصورة', 'err'); }
+  });
+  root.querySelector('[data-img-clear]')?.addEventListener('click', () => { hid.value = ''; prev.src = fallback; file.value = ''; });
+}
+
 // ---------- selling by weight / volume ----------
 /** units sold in fractions (kilo, litre, metre…) → the cashier types the amount instead of tapping +1 */
 export const isMeasured = (unit) => /كيلو|كغ|كجم|kg|غرام|جرام|لتر|متر/i.test(unit || '');

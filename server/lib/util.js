@@ -1,4 +1,19 @@
 // Shared small helpers
+/** a product/service photo: '' clears it; otherwise a small data URL (the browser resizes before upload) */
+export function cleanImage(v) {
+  if (v === undefined) return undefined;
+  if (v === null || v === '') return null;
+  const s = String(v);
+  if (s.startsWith('/api/img/')) return undefined; // unchanged (the form echoes the current URL back)
+  if (!/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/.test(s) || s.length > 600000) { const e = new Error('الصورة غير صالحة أو كبيرة جداً'); e.status = 400; throw e; }
+  return s;
+}
+/** replace the stored photo by a URL the browser can cache */
+export function withImageUrl(row, kind) {
+  if (!row) return row;
+  if (row.image) row.image = `/api/img/${kind}/${row.id}?v=${row.image.length}`;
+  return row;
+}
 const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 export function latinDigits(s) {

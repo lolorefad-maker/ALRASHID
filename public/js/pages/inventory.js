@@ -1,4 +1,4 @@
-import { api, html, icon, $, $$, on, listenScanner, cameraScan, cameraScanSupported, money, qty, int, deptChip, state, can, canDept, table, bindRows, fdt, fdate, qs, setQs, modal, formData, toast, errToast, confirmBox, empty, today, addDays } from '../lib.js';
+import { api, html, icon, $, $$, on, listenScanner, cameraScan, cameraScanSupported, money, qty, int, deptChip, state, can, canDept, table, bindRows, fdt, fdate, qs, setQs, modal, formData, toast, errToast, confirmBox, empty, today, addDays, picImg, picOf, imageField, bindImageField } from '../lib.js';
 
 const STATUS = { out: ['bad', 'نفد'], critical: ['bad', 'حرج'], low: ['warn', 'منخفض'], stale: ['', 'راكد'], ok: ['good', 'جيد'] };
 const MOVE = { sale: 'بيع', consume: 'استهلاك', purchase: 'شراء', adjust: 'تسوية', return: 'إرجاع', opening: 'افتتاحي' };
@@ -26,7 +26,7 @@ export default async function (el, _, { setSub }) {
       const value = rows.reduce((a, r) => a + (r.cost || 0) * r.qty, 0);
       setSub(`${rows.length} صنف${can('costs.view') ? ` · قيمة المخزون ${money(value)} د.أ` : ''}`);
       el.innerHTML = String(html`${head}<div class="card">${table([
-        { label: 'الصنف', render: (r) => html`<b>${r.name}</b><div class="xs muted">${r.sku || ''} ${r.attrs?.size ? '· ' + r.attrs.size : ''}</div>` },
+        { label: 'الصنف', render: (r) => html`<div class="row" style="gap:10px">${picImg(r, 40)}<div><b>${r.name}</b><div class="xs muted">${r.sku || ''} ${r.attrs?.size ? '· ' + r.attrs.size : ''}</div></div></div>` },
         { label: 'القسم', render: (r) => deptChip(r.dept) },
         { label: 'الفئة', render: (r) => cats[r.category] || r.category },
         { label: 'الكمية', n: true, render: (r) => html`<b class="${r.qty <= r.reorder_level ? 'c-bad' : ''}">${qty(r.qty)}</b> <span class="muted xs">${r.unit}</span>` },
@@ -104,6 +104,7 @@ export default async function (el, _, { setSub }) {
         <label class="field"><span>الباركود</span><div class="row" style="gap:6px"><input class="input" name="barcode" id="itbc" value="${it.barcode || ''}" dir="ltr" data-scan placeholder="امسحه بالقارئ">${cameraScanSupported() ? html`<button type="button" class="btn icon" data-itcam>${icon('camera', 'sm')}</button>` : ''}</div></label>
         <label class="field"><span>القسم</span><select class="input" name="dept">${state.meta.departments.filter((d) => canDept(d.code)).map((d) => html`<option value="${d.code}" ${d.code === (it.dept || deptF) ? 'selected' : ''}>${d.name}</option>`)}</select></label>
         <label class="field"><span>الفئة</span><select class="input" name="category">${Object.entries(cats).map(([k, v]) => html`<option value="${k}" ${k === it.category ? 'selected' : ''}>${v}</option>`)}</select></label>
+        ${imageField(it.image, picOf({ ...it, image: null }))}
         <label class="field"><span>الوحدة</span><input class="input" name="unit" value="${it.unit || 'قطعة'}" list="unit-opts"><datalist id="unit-opts"><option value="قطعة"><option value="كيلو"><option value="لتر"><option value="متر"><option value="علبة"><option value="إطار"></datalist><small>كيلو / لتر / متر = يُباع بالكسور: عند البيع يُسأل عن الكمية (كيلو وربع، ربع كيلو…)</small></label>
         ${can('costs.view') ? html`<label class="field"><span>التكلفة (د.أ)</span><input class="input" name="cost" value="${it.cost ?? ''}" inputmode="decimal"></label>` : ''}
         <label class="field"><span>سعر البيع (د.أ)</span><input class="input" name="price" value="${it.price ?? ''}" inputmode="decimal"><small>0 للمواد الاستهلاكية</small></label>
@@ -121,6 +122,7 @@ export default async function (el, _, { setSub }) {
     if (it.id) api('/items/' + it.id).then((d) => { $('#moves', m.el).innerHTML = String(table([{ label: 'التاريخ', render: (r) => fdt(r.created_at) }, { label: 'النوع', render: (r) => MOVE[r.type] || r.type }, { label: 'الكمية', n: true, render: (r) => qty(r.qty) }, { label: 'ملاحظة', render: (r) => r.note || (r.ref_type === 'invoice' ? 'فاتورة #' + r.ref_id : '') }, { label: 'المستخدم', key: 'user_name' }], d.moves.slice(0, 15))); });
     on(m.el, 'click', '[data-itcam]', async () => { const c = await cameraScan(); if (c) $('#itbc', m.el).value = c; });
     $('#itbc', m.el)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+    bindImageField(m.el, picOf({ ...it, image: null }));
     on(m.el, 'click', '[data-save]', async () => {
       const f = formData($('#itf', m.el));
       const attrs = { ...(it.attrs || {}) };
