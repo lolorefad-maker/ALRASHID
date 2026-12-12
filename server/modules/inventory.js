@@ -1,7 +1,7 @@
 // Inventory: items, stock moves (moving average cost), suppliers, purchase orders
 import { all, one, insert, update, run, tx, round3, parseJSON, nowLocal } from '../core/db.js';
 import { bad, notFound, forbidden, num, str, required } from '../core/http.js';
-import { perm, can, canDept, audit, requireAuth, ownRow } from '../core/auth.js';
+import { perm, can, canDept, deptLimited, audit, requireAuth, ownRow } from '../core/auth.js';
 import { dateRange } from '../lib/util.js';
 import { stockForecast } from '../lib/analytics.js';
 
@@ -50,14 +50,15 @@ export default (r) => {
       `SELECT i.*, s.name supplier_name FROM items i LEFT JOIN suppliers s ON s.id = i.supplier_id WHERE ${w.join(' AND ')} ORDER BY i.dept, i.category, i.name`, p
     ).map((x) => ({ ...x, attrs: parseJSON(x.attrs, {}) }));
     if (!can(ctx.user, 'costs.view')) rows.forEach((x) => delete x.cost);
-    return rows;
+    return deptLimited(ctx.user) ? rows.filter((x) => canDept(ctx.user, x.dept)) : rows;
   });
 
-  r.get('/api/items/forecast', perm('inventory.view'), (ctx) => stockForecast(14, ctx.branch));
+  r.get('/api/items/forecast', perm('inventory.view'), (ctx) => stockForecast(14, ctx.branch).filter((x) => !deptLimited(ctx.user) || canDept(ctx.user, x.dept)));
 
   r.get('/api/items/:id', perm('inventory.view'), (ctx) => {
     ownRow('items', ctx.params.id, ctx);
     const it = one('SELECT i.*, s.name supplier_name FROM items i LEFT JOIN suppliers s ON s.id = i.supplier_id WHERE i.id = ?', [ctx.params.id]);
+    if (!canDept(ctx.user, it.dept)) throw forbidden();
     it.attrs = parseJSON(it.attrs, {});
     it.moves = all(`SELECT m.*, u.name user_name FROM stock_moves m LEFT JOIN users u ON u.id = m.user_id WHERE item_id = ? ORDER BY m.id DESC LIMIT 300`, [it.id]);
     return it;
@@ -116,7 +117,7 @@ export default (r) => {
        LEFT JOIN users u ON u.id = m.user_id WHERE i.branch_id = ? AND m.created_at BETWEEN ? AND ? ${ctx.query.type ? 'AND m.type = ?' : ''}
        ORDER BY m.id DESC LIMIT 2000`,
       ctx.query.type ? [ctx.branch, fromTs, toTs, ctx.query.type] : [ctx.branch, fromTs, toTs]
-    );
+    ).filter((m) => !deptLimited(ctx.user) || canDept(ctx.user, m.dept));
   });
 
   // ---- suppliers ----
@@ -141,9 +142,11 @@ export default (r) => {
     const rows = all(`SELECT p.*, s.name supplier_name, u.name created_by_name, u2.name approved_by_name FROM purchases p
                       LEFT JOIN suppliers s ON s.id = p.supplier_id LEFT JOIN users u ON u.id = p.created_by LEFT JOIN users u2 ON u2.id = p.approved_by
                       WHERE p.branch_id = ? ORDER BY p.id DESC LIMIT 300`, [ctx.branch]);
-    const lines = rows.length ? all(`SELECT pl.*, i.name item_name, i.unit FROM purchase_lines pl JOIN items i ON i.id = pl.item_id WHERE purchase_id IN (${rows.map((x) => x.id).join(',')})`) : [];
-    rows.forEach((p) => (p.lines = lines.filter((l) => l.purchase_id === p.id)));
-    return rows;
+    const lines = rows.length ? all(`SELECT pl.*, i.name item_name, i.unit, i.dept FROM purchase_lines pl JOIN items i ON i.id = pl.item_id WHERE purchase_id IN (${rows.map((x) => x.id).join(',')})`) : [];
+    const mine = (l) => !deptLimited(ctx.user) || canDept(ctx.user, l.dept);
+    rows.forEach((p) => (p.lines = lines.filter((l) => l.purchase_id === p.id && mine(l))));
+    // a department sees only the orders (and the lines of them) for its own items; totals of other departments are not shown
+    return deptLimited(ctx.user) ? rows.filter((p) => p.lines.length).map((p) => ({ ...p, total: Math.round(p.lines.reduce((a, l) => a + l.qty * l.unit_cost, 0) * 1000) / 1000 })) : rows;
   });
 
   r.post('/api/purchases', perm('purchases.manage'), (ctx) => {

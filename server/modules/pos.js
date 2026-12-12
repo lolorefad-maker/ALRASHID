@@ -2,7 +2,7 @@
 // A POS sale is a normal invoice of the branch (no car / visit) — same stock, numbering, cash drawer, ledger and JoFotara.
 import { all, one, insert, run, tx, round3, today, parseJSON } from '../core/db.js';
 import { bad, notFound, num, str } from '../core/http.js';
-import { perm, can, canDept, audit, ownRow } from '../core/auth.js';
+import { perm, can, canDept, deptLimited, userDepts, audit, ownRow } from '../core/auth.js';
 import { buildLine, recalc, issueInvoice } from './invoices.js';
 import { DEPTS } from '../lib/analytics.js';
 import { latinDigits } from '../lib/util.js';
@@ -75,6 +75,12 @@ export default (r) => {
     const top = all(
       `SELECT l.description name, SUM(l.qty) qty, SUM(l.line_total) total FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
        WHERE i.branch_id = ? AND i.status = 'issued' AND date(i.issued_at) = ? AND l.dept = 'cafe' GROUP BY l.description ORDER BY total DESC LIMIT 8`, [ctx.branch, date]);
+    if (deptLimited(ctx.user)) {
+      const mine = new Set(all(`SELECT l.invoice_id FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id WHERE i.branch_id = ? AND i.visit_id IS NULL AND date(i.issued_at) = ? GROUP BY l.invoice_id
+        HAVING SUM(CASE WHEN l.dept IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END) = 0`, [ctx.branch, date, JSON.stringify(userDepts(ctx.user))]).map((x) => x.invoice_id));
+      for (let k = sales.length - 1; k >= 0; k--) if (!mine.has(sales[k].id)) sales.splice(k, 1);
+      top.length = 0;
+    }
     const ok = sales.filter((s) => s.status === 'issued');
     return {
       date, count: ok.length, total: round3(ok.reduce((a, s) => a + s.total, 0)),

@@ -12,7 +12,7 @@ async function session(username, password = 'Rashed@2026') {
 }
 const admin = await session('admin');
 const khalda = await session('khalda_cashier');
-const jordanMgr = await session('wash');
+const jordanMgr = await session('airport_mgr'); // a manager of another branch
 
 console.log('1) branch isolation');
 const meta = (await khalda('/meta')).data;

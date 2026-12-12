@@ -69,6 +69,12 @@ export const ROLES = {
   },
   dept_manager: {
     name: 'مدير قسم',
+    // only his own department(s): its performance, today's work, cars inside, its stock and its team — no company dashboard, customers, invoices, cameras or AI office
+    perms: ['dept.view', 'invoices.create', 'invoices.issue', 'costs.view', 'inventory.view', 'inventory.manage', 'purchases.manage', 'hr.view', 'hr.manage', 'products.import'],
+  },
+  // a branch manager runs a whole branch (the branch restriction comes from users.branches)
+  branch_manager: {
+    name: 'مدير فرع',
     perms: ['dashboard.view', 'visits.manage', 'invoices.create', 'invoices.issue', 'invoices.discount', 'invoices.view_all', 'customers.manage',
       'costs.view', 'inventory.view', 'inventory.manage', 'purchases.manage', 'hr.view', 'hr.manage', 'cameras.view', 'ai.use', 'reports.view', 'products.import'],
   },
@@ -79,8 +85,10 @@ export const ROLES = {
   worker: { name: 'عامل / فني', perms: ['visits.manage', 'invoices.create', 'inventory.view'] },
 };
 
+/** a 'dept_manager' with no department set is really a branch manager (older accounts) */
+const effectiveRole = (user) => (user.role === 'dept_manager' && !userDepts(user).length ? 'branch_manager' : user.role);
 export function userPerms(user) {
-  return new Set(ROLES[user.role]?.perms || []);
+  return new Set(ROLES[effectiveRole(user)]?.perms || []);
 }
 export function can(user, perm) {
   return !!user && userPerms(user).has(perm);
@@ -90,6 +98,8 @@ export function userDepts(user) {
   const d = parseJSON(user.depts, []);
   return Array.isArray(d) ? d : [];
 }
+/** true for users tied to specific departments (department managers / workers): every list is cut to those departments */
+export const deptLimited = (user) => userDepts(user).length > 0;
 export function canDept(user, dept) {
   const d = userDepts(user);
   return d.length === 0 || d.includes(dept);
@@ -217,13 +227,13 @@ export function publicUser(u) {
   if (!u) return null;
   return {
     totp_enabled: !!u.totp_enabled, must_setup_2fa: mustSetup2fa(u), phone: u.phone || null,
-    id: u.id, username: u.username, name: u.name, role: u.role, roleName: ROLES[u.role]?.name || u.role,
+    id: u.id, username: u.username, name: u.name, role: u.role, roleName: ROLES[effectiveRole(u)]?.name || u.role,
     depts: userDepts(u), branches: userBranches(u), employee_id: u.employee_id, perms: [...userPerms(u)], must_change_password: !!u.must_change_password,
   };
 }
 
 export function listUsers() {
   return all('SELECT id, username, name, phone, role, depts, branches, employee_id, active, totp_enabled, last_login_at, created_at FROM users ORDER BY id').map((u) => ({
-    ...u, depts: parseJSON(u.depts, []), branches: parseJSON(u.branches, []), roleName: ROLES[u.role]?.name,
+    ...u, depts: parseJSON(u.depts, []), branches: parseJSON(u.branches, []), roleName: ROLES[effectiveRole(u)]?.name,
   }));
 }

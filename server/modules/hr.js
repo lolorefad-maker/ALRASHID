@@ -14,7 +14,7 @@ function deptFilter(user, alias = 'e', branch) {
 export default (r) => {
   r.get('/api/employees', perm('hr.view', 'invoices.create'), (ctx) => {
     const showSalary = can(ctx.user, 'payroll.manage') || can(ctx.user, 'finance.view');
-    const rows = all(`SELECT e.* FROM employees e WHERE e.branch_id = ${Number(ctx.branch)} ${ctx.query.all ? '' : 'AND e.active = 1'} ORDER BY e.dept, e.name`);
+    const rows = all(`SELECT e.* FROM employees e WHERE 1=1 ${deptFilter(ctx.user, 'e', ctx.branch)} ${ctx.query.all ? '' : 'AND e.active = 1'} ORDER BY e.dept, e.name`);
     if (!showSalary) rows.forEach((e) => { delete e.base_salary; delete e.hourly_cost; delete e.national_id; });
     return rows;
   });
@@ -48,8 +48,9 @@ export default (r) => {
 
   r.get('/api/employees/performance', perm('hr.view', 'reports.view'), (ctx) => {
     const { fromTs, toTs } = dateRange(ctx.query, 30);
-    const rows = workerStats(fromTs, toTs, ctx.branch);
+    let rows = workerStats(fromTs, toTs, ctx.branch);
     if (!can(ctx.user, 'payroll.manage')) rows.forEach((w) => delete w.base_salary);
+    if (userDepts(ctx.user).length) rows = rows.filter((w) => canDept(ctx.user, w.dept));
     return rows;
   });
 

@@ -8,7 +8,7 @@ import { dayKpis, dailySeries, stockForecast, cameraReconciliation, trafficForec
 
 export default (r) => {
   // department dashboard (department managers see only their own departments)
-  r.get('/api/departments/:code/stats', perm('reports.view'), (ctx) => {
+  r.get('/api/departments/:code/stats', perm('reports.view', 'dept.view'), (ctx) => {
     const code = ctx.params.code;
     if (!canDept(ctx.user, code)) throw forbidden();
     const { from, to, fromTs, toTs } = dateRange(ctx.query, 30);

@@ -179,7 +179,7 @@ tx(() => {
     U('accessories', 'تامر الرفاعي', 'dept_manager', ['accessories'], emp.accessories[0]);
     U('tech', 'نضال الشامي', 'worker', ['tires'], emp.tires[0]);
   } else {
-    U(cfg.user + '_mgr', `مدير ${cfg.short}`, 'dept_manager', [], null);
+    U(cfg.user + '_mgr', `مدير ${cfg.short}`, 'branch_manager', [], null);
     U(cfg.user + '_cashier', `كاشير ${cfg.short}`, 'cashier', [], emp.admin?.[0] || null);
   }
   const ownerId = one(`SELECT id FROM users WHERE username='admin'`).id;

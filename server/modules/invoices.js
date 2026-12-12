@@ -5,7 +5,7 @@ import { notifyReceipt, maybeCarReady } from '../lib/messaging.js';
 import crypto from 'node:crypto';
 import { all, one, insert, update, run, tx, nowLocal, round3, parseJSON, getSetting, addDays, today } from '../core/db.js';
 import { bad, notFound, forbidden, num, str, required } from '../core/http.js';
-import { perm, can, canDept, audit, userDepts, ownRow } from '../core/auth.js';
+import { perm, can, canDept, deptLimited, audit, userDepts, ownRow } from '../core/auth.js';
 import { minutesBetween, dateRange } from '../lib/util.js';
 import { nextInvoiceNumber } from '../bootstrap.js';
 import { moveStock } from './inventory.js';
@@ -39,6 +39,16 @@ export function getInvoice(id, user) {
   inv.subscription = inv.status === 'draft' && inv.plate ? activeSubscription(inv.branch_id, inv.plate, 'wash') : null;
   inv.sub_lines = all('SELECT line_id FROM sub_uses WHERE invoice_id = ?', [id]).map((x) => x.line_id);
   if (inv.customer_id) inv.points_balance = pointsBalance(inv.customer_id);
+  if (user && deptLimited(user)) {
+    // department view: its own lines only, no customer contact, no payments or other departments' amounts
+    inv.lines = inv.lines.filter((l) => canDept(user, l.dept));
+    inv.stays = inv.stays.filter((st) => canDept(user, st.dept));
+    const sum = (k) => round3(inv.lines.reduce((a, l) => a + (l[k] || 0), 0));
+    Object.assign(inv, { dept_view: true, subtotal: sum('line_total'), total: sum('line_total'), cost_total: sum('cost_total'), discount: 0, points_discount: 0, points_used: 0, tax: 0, paid: 0, balance: 0, payments: [],
+      customer_phone: null, customer_nid: null, customer_tax: null, public_token: null });
+    delete inv.points_balance;
+    if (!canDept(user, 'wash')) inv.subscription = null;
+  }
   if (user && !can(user, 'costs.view')) {
     delete inv.cost_total;
     for (const l of inv.lines) { delete l.unit_cost; delete l.cost_total; l.consumables.forEach((c) => delete c.unit_cost); }
@@ -123,6 +133,8 @@ export function buildLine(entry, dept, groupId, branchId) {
 
 /** Issue a draft: stock deduction (items + consumables), numbering, payment, audit, e-invoice. Shared by job cards and the POS. */
 export function issueInvoice(id, b, ctx) {
+  if (ctx?.user && deptLimited(ctx.user) && one('SELECT 1 x FROM invoice_lines WHERE invoice_id = ? AND dept NOT IN (SELECT value FROM json_each(?)) LIMIT 1', [id, JSON.stringify(userDepts(ctx.user))]))
+    throw forbidden('أمر العمل فيه خدمات أقسام أخرى — الإصدار والدفع من الكاشير');
     const result = tx(() => {
     const inv = ownRow('invoices', id, ctx, 'الفاتورة غير موجودة');
     assertDraft(inv);
@@ -350,6 +362,8 @@ export default (r) => {
 
   // ---- cancel a draft job card ----
   r.delete('/api/invoices/:id', perm('invoices.create'), (ctx) => {
+    if (deptLimited(ctx.user) && one('SELECT 1 x FROM invoice_lines WHERE invoice_id = ? AND dept NOT IN (SELECT value FROM json_each(?)) LIMIT 1', [Number(ctx.params.id), JSON.stringify(userDepts(ctx.user))]))
+      throw forbidden('أمر العمل فيه خدمات أقسام أخرى — لا يُلغى من القسم');
     const id = Number(ctx.params.id);
     ownRow('invoices', id, ctx);
     const inv = getInvoice(id);
@@ -363,6 +377,18 @@ export default (r) => {
     });
     audit(ctx, 'delete', 'invoice', id, { summary: `إلغاء أمر عمل (مسودة) للسيارة ${inv.plate} بقيمة ${inv.total}`, reason, before: { lines: inv.lines.map((l) => [l.description, l.line_total]) } });
     return { ok: true };
+  });
+
+  // department view: cars inside the centre now with an open job card — plate and car only, plus how many lines my department has on it
+  r.get('/api/my/cars', perm('invoices.create'), (ctx) => {
+    const depts = JSON.stringify(userDepts(ctx.user).length ? userDepts(ctx.user) : all('SELECT code FROM departments').map((d) => d.code));
+    return all(
+      `SELECT i.id invoice_id, vi.entered_at, v.plate, v.make, v.model, v.color,
+              (SELECT COUNT(*) FROM invoice_lines l WHERE l.invoice_id = i.id AND l.dept IN (SELECT value FROM json_each(?))) my_lines,
+              (SELECT COUNT(*) FROM invoice_lines l WHERE l.invoice_id = i.id AND l.dept IN (SELECT value FROM json_each(?)) AND l.kind = 'service' AND l.finished_at IS NULL) my_open
+       FROM invoices i JOIN visits vi ON vi.id = i.visit_id LEFT JOIN vehicles v ON v.id = i.vehicle_id
+       WHERE i.branch_id = ? AND i.status = 'draft' AND vi.exited_at IS NULL ORDER BY vi.entered_at DESC LIMIT 80`, [depts, depts, ctx.branch]
+    );
   });
 
   // worker view: my jobs today

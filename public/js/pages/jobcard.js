@@ -37,7 +37,7 @@ export default async function (el, [id], { setTitle, setSub }) {
             ${plate(inv.plate || '—')}
             <div class="grow"><b>${inv.make || ''} ${inv.model || ''}</b> <span class="muted small">${inv.color || ''} ${inv.size_class ? '· ' + state.meta.sizeClasses[inv.size_class] : ''}</span>
               <div class="small muted">${inv.customer_name ? html`<a href="#/customer/${inv.customer_id}">${inv.customer_name}</a> <span class="ltr">${inv.customer_phone || ''}</span>` : 'عميل نقدي (غير محدد)'}${inv.visit_odometer ? ` · العداد ${qty(inv.visit_odometer)} كم` : ''}</div></div>
-            ${draft && can('invoices.create') ? html`<button class="btn sm" data-act="customer">${icon('users', 'sm')} ${inv.customer_id ? 'تغيير العميل' : 'تحديد العميل'}</button>` : ''}
+            ${draft && can('invoices.create') && !inv.dept_view ? html`<button class="btn sm" data-act="customer">${icon('users', 'sm')} ${inv.customer_id ? 'تغيير العميل' : 'تحديد العميل'}</button>` : ''}
             ${inv.vehicle_id && can('customers.manage') ? html`<a class="btn sm" href="#/vehicle/${inv.vehicle_id}">${icon('clock', 'sm')} سجل السيارة</a>` : ''}
           </div>
         </div>
@@ -85,7 +85,16 @@ export default async function (el, [id], { setTitle, setSub }) {
       </div>
 
       <div class="col" style="gap:16px">
-        <div class="card pad" style="position:sticky;top:84px">
+        ${inv.dept_view ? html`<div class="card pad" style="position:sticky;top:84px">
+          <div class="row"><h3 style="margin:0;font-size:15px" class="grow">شغل قسمك على هذه السيارة</h3>${inv.status === 'issued' ? html`<span class="badge good">صادرة</span>` : inv.status === 'void' ? html`<span class="badge bad">ملغاة</span>` : html`<span class="badge warn">مفتوح</span>`}</div>
+          <div class="col mt" style="gap:8px">
+            <div class="row"><span class="grow muted">عدد البنود</span><b class="num">${inv.lines.length}</b></div>
+            <div class="row"><b class="grow">قيمة شغل القسم</b><b class="num" style="font-size:22px">${money(inv.total, 3)}</b><small class="muted">د.أ</small></div>
+            ${showCost && inv.cost_total != null && inv.lines.length ? html`<div class="row xs"><span class="grow muted">تكلفة المواد / الربح</span><span class="num muted">${money(inv.cost_total)} / <b class="c-good">${money(inv.total - inv.cost_total)}</b></span></div>` : ''}
+            <div class="xs muted">${icon('info', 'sm')} أقسام السيارة الأخرى والإجمالي والدفع تظهر عند الكاشير فقط.</div>
+          </div>
+          ${draft && !inv.lines.length ? html`<a class="btn block mt" href="#/my">رجوع لشغل القسم</a>` : ''}
+        </div>` : html`<div class="card pad" style="position:sticky;top:84px">
           <div class="row"><h3 style="margin:0;font-size:15px" class="grow">${draft ? 'ملخص الفاتورة' : 'الفاتورة'}</h3>
             ${inv.status === 'issued' ? html`<span class="badge good">صادرة</span>` : inv.status === 'void' ? html`<span class="badge bad">ملغاة</span>` : html`<span class="badge warn">مسودة</span>`}</div>
           <div class="col mt" style="gap:8px">
@@ -118,7 +127,7 @@ export default async function (el, [id], { setTitle, setSub }) {
             ${inv.status !== 'draft' && inv.visit_id && !inv.exited_at && can('visits.manage') ? html`<button class="btn block" data-act="exit">${icon('logout', 'sm')} تسجيل خروج السيارة</button>` : ''}
             ${draft && can('visits.manage') && !inv.lines.length ? '' : ''}
           </div>
-        </div>
+        </div>`}
         ${inv.payments?.length ? html`<div class="card"><div class="card-h"><h3>الدفعات</h3></div><div class="card-b col small" style="gap:6px">
           ${inv.payments.map((p) => html`<div class="row"><span class="badge">${PAY[p.method] || p.method}</span><span class="grow muted">${fdt(p.received_at)} · ${p.user_name || ''}</span><b class="num ${p.amount < 0 ? 'c-bad' : ''}">${money(p.amount, 3)}</b></div>`)}
         </div></div>` : ''}

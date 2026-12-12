@@ -1,7 +1,7 @@
 // Customers, vehicles, unified service history, receivables, oil reminders
 import { all, one, insert, update, val, round3, parseJSON, today, addDays } from '../core/db.js';
 import { bad, notFound, required, str, num } from '../core/http.js';
-import { perm, requireAuth, audit, ownRow } from '../core/auth.js';
+import { perm, requireAuth, audit, ownRow, can } from '../core/auth.js';
 import { normalizePlate, normalizePhone } from '../lib/util.js';
 
 export function customerBalance(customerId) {
@@ -57,6 +57,7 @@ export default (r) => {
        WHERE v.branch_id = ? AND (v.plate LIKE ? OR replace(v.plate,'-','') LIKE ? OR c.phone LIKE ? OR c.name LIKE ?) LIMIT 15`,
       [ctx.branch, `%${plate}%`, `%${plate.replace(/-/g, '')}%`, `%${phone || q}%`, `%${q}%`]
     );
+    if (!can(ctx.user, 'customers.manage') && !can(ctx.user, 'visits.manage')) return { vehicles: vehicles.map((v) => ({ id: v.id, plate: v.plate, make: v.make, model: v.model, color: v.color })), customers: [] };
     const customers = all(`SELECT * FROM customers WHERE branch_id = ? AND (name LIKE ? OR phone LIKE ?) LIMIT 10`, [ctx.branch, `%${q}%`, `%${phone || q}%`]);
     return { vehicles, customers };
   });
