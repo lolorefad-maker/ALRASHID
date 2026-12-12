@@ -39,7 +39,7 @@ export async function stationTab(el, head, setSub) {
           <div class="cam-hud"><span class="badge"><i class="rec"></i> LIVE</span><span class="badge" id="fps">— fps</span><span class="badge" id="srcLbl">محاكي</span></div></div>
         <div class="card pad">
           <div class="row wrap">
-            <div class="seg" id="src"><button data-v="sim" class="on">${icon('camera', 'sm')} محاكي المدخل</button><button data-v="cam">${icon('eye', 'sm')} كاميرا حقيقية</button></div>
+            <div class="seg" id="src"><button data-v="sim" class="on">${icon('camera', 'sm')} محاكي المدخل</button><button data-v="cam">${icon('eye', 'sm')} كاميرا حقيقية</button><button data-v="video">${icon('play', 'sm')} فيديو مسجّل</button></div>
             <div class="seg" id="light"><button data-v="day" class="on">نهار</button><button data-v="dusk">مغيب</button><button data-v="night">ليل (IR)</button></div>
             <div class="seg" id="view"><button data-v="mixed" class="on">دخول وخروج</button><button data-v="front">مقتربة (أمامية)</button><button data-v="rear">مبتعدة (خلفية)</button></div>
             <label class="small row" style="gap:6px">تشويش <input type="range" id="noise" min="0" max="40" value="10" style="width:90px"></label>
@@ -48,6 +48,12 @@ export async function stationTab(el, head, setSub) {
             <span class="grow"></span>
             <button class="btn sm" id="pause">${icon('stop', 'sm')} إيقاف</button>
             <button class="btn sm primary" id="snap" hidden>${icon('camera', 'sm')} التقاط وقراءة</button>
+          </div>
+          <div class="row wrap mt-s small" id="vrow" hidden>
+            <label class="btn sm">${icon('upload', 'sm')} اختر ملف فيديو<input type="file" id="vfile" accept="video/*" hidden></label>
+            <input class="input" id="vurl" placeholder="أو رابط فيديو مباشر (mp4 / webm)" style="width:300px;height:32px" dir="ltr">
+            <button class="btn sm" id="vload">تشغيل الرابط</button>
+            <span class="xs muted" id="vinfo">تسجيل كاميرا المدخل أو أي فيديو — يقرأ كل سيارة تمر ويحدد اتجاهها</span>
           </div>
           <div class="row wrap mt-s small">
             <label class="check"><input type="checkbox" id="send" ${inDevices.length && can('cameras.manage') ? '' : 'disabled'}> إرسال القراءات للنظام (فتح أوامر عمل تلقائياً)</label><span class="xs muted" id="sendHint">المحاكي للتجربة فقط — سياراته لا تدخل سجلات المركز إلا إذا فعّلت الإرسال</span>
@@ -232,7 +238,7 @@ export async function stationTab(el, head, setSub) {
     const dbg = {};
     const r = anpr(scene, dbg);
     stats.frames++;
-    tracker.push(r, now);
+    const done = tracker.push(r, now);
     if (r.located) {
       const tr = tracker.tracks[tracker.tracks.length - 1];
       drawHud(r, `${r.raw || '…'}  · ${Math.round(r.confidence * 100)}% · إطار ${tr?.obs.length || 1}`);
@@ -243,11 +249,41 @@ export async function stationTab(el, head, setSub) {
         pass.best = { score, image: snap.toDataURL('image/jpeg', 0.72), dbg, r };
       }
     }
+    return done;
+  }
+  // recorded video: draw the frame letterboxed (keeps the plate's shape), read every 2nd frame, one decision per tracked car
+  function drawVideoFrame() {
+    const vw = vid.videoWidth, vh = vid.videoHeight; if (!vw) return false;
+    const k = Math.min(W / vw, H / vh), dw = vw * k, dh = vh * k;
+    sx.fillStyle = '#000'; sx.fillRect(0, 0, W, H); sx.drawImage(vid, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    return true;
+  }
+  function videoStep(now) {
+    if (!pass) pass = { truth: null, view: null, best: null };
+    const done = frameStep(now) || [];
+    for (const f of done) {
+      if (f.frames < 2) continue; // a single-frame blip (sign, text) is not a car
+      finishPass(pass, f); pass = { truth: null, view: null, best: null };
+    }
+  }
+  function videoEnded() {
+    const done = tracker.flush(performance.now(), true).filter((f) => f.frames >= 2);
+    for (const f of done) { finishPass(pass || { truth: null, view: null, best: null }, f); pass = null; }
+    const P = (window.__lastPasses || []).filter((p) => p.video);
+    $('#vinfo', box).textContent = `انتهى الفيديو: ${P.length} لوحة متتبعة، ${P.filter((p) => p.plate).length} مقروءة بثقة`;
+  }
+  async function playVideo(src, name) {
+    stream?.getTracks().forEach((t) => t.stop()); stream = null;
+    vid.srcObject = null; vid.crossOrigin = /^https?:/.test(src) ? 'anonymous' : null; vid.src = src; vid.loop = false;
+    tracker.flush(0, true); pass = null; hx.clearRect(0, 0, W, H);
+    $('#vinfo', box).textContent = 'يحمّل… ' + (name || '');
+    try { await vid.play(); $('#vinfo', box).textContent = 'يقرأ: ' + (name || decodeURIComponent(src.split('/').pop().split('?')[0])); }
+    catch (e) { toast('تعذر تشغيل الفيديو: ' + e.message, 'err'); }
   }
   /** one car finished its pass → fused decision, direction from motion, optional send to the server */
   async function finishPass(p, fused) {
     if (!fused || !p) return;
-    window.__lastPasses = [...(window.__lastPasses || []).slice(-59), { view: p.view, truth: p.truth, plate: fused.plate, motion: fused.motion, widths: fused.widths, span: fused.span, agree: fused.agree, cands: fused.candidates, conf: fused.confidence, margin: fused.margin, raw: fused.raw }];
+    window.__lastPasses = [...(window.__lastPasses || []).slice(-59), { video: opt.src === 'video', view: p.view, truth: p.truth, plate: fused.plate, motion: fused.motion, widths: fused.widths, span: fused.span, agree: fused.agree, cands: fused.candidates, conf: fused.confidence, margin: fused.margin, raw: fused.raw }];
     if (p.best) pipelineViews(p.best.r, p.best.dbg);
     const truth = p.truth;
     const dir = $('#autodir', box).checked && fused.motion !== 'unknown' && fused.motion !== 'static' ? (fused.motion === 'approaching' ? $('#approach', box).value : $('#approach', box).value === 'in' ? 'out' : 'in') : null;
@@ -310,6 +346,7 @@ export async function stationTab(el, head, setSub) {
     frames++;
     if (now - lastFps > 1000) { $('#fps', box).textContent = `${frames} fps`; frames = 0; lastFps = now; }
     if (opt.src === 'cam') { if (vid.readyState >= 2) sx.drawImage(vid, 0, 0, W, H); return; }
+    if (opt.src === 'video') { if (vid.readyState >= 2 && !vid.paused && drawVideoFrame() && (frameNo++ & 1) === 0) videoStep(now); return; }
     background();
     if (!car && now > gapUntil) { spawn(); pass = { truth: car.plate, view: car.view, best: null }; }
     const dt = Math.min(250, lastT ? now - lastT : 16.7); lastT = now;
@@ -346,13 +383,19 @@ export async function stationTab(el, head, setSub) {
       $('#verify', box).checked = !$('#verify', box).disabled;
       $('#send', box).checked = !$('#send', box).disabled; // a real camera reports real cars
       toast('وضع الكاميرا الحقيقية: وجّه الكاميرا للوحة واضغط "التقاط وقراءة". للوحات الحقيقية يُستخدم Claude Vision للقراءة النهائية.');
-    } else { stream?.getTracks().forEach((t) => t.stop()); stream = null; $('#send', box).checked = false; } // simulated cars stay out of the books by default
+    } else if (v === 'video') { $('#send', box).checked = false; }
+    else { stream?.getTracks().forEach((t) => t.stop()); stream = null; vid.pause(); $('#send', box).checked = false; } // simulated cars stay out of the books by default
     opt.src = v; car = null; pass = null; tracker.flush(0, true); hx.clearRect(0, 0, W, H);
     $$('#src button', box).forEach((x) => x.classList.toggle('on', x === b));
     $('#snap', box).hidden = v !== 'cam';
-    $('#srcLbl', box).textContent = v === 'cam' ? 'كاميرا حقيقية' : 'محاكي';
+    $('#vrow', box).hidden = v !== 'video';
+    $('#srcLbl', box).textContent = { cam: 'كاميرا حقيقية', video: 'فيديو', sim: 'محاكي' }[v];
   });
   on(box, 'click', '#snap', () => process(null));
+  $('#vfile', box).addEventListener('change', (e) => { const file = e.target.files[0]; if (file) playVideo(URL.createObjectURL(file), file.name); });
+  on(box, 'click', '#vload', () => { const u = $('#vurl', box).value.trim(); if (/^https?:\/\//.test(u)) playVideo(u); else toast('ضع رابطاً مباشراً لملف فيديو', 'err'); });
+  vid.addEventListener('ended', () => { if (opt.src === 'video') videoEnded(); });
+  window.__playVideo = playVideo;
 
   // ---------- accuracy benchmark (no network): hard conditions, trained network vs the old template matcher ----------
   // single-frame rows: one frame at the trigger point. Tracked rows: the whole pass at 15 processed frames/s, fused.
