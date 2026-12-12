@@ -11,6 +11,7 @@ async function submit(invoiceId, ctx) {
   const inv = getInvoice(invoiceId);
   if (inv.status !== 'issued') throw bad('يمكن إرسال الفواتير الصادرة فقط');
   if (inv.einv_status === 'submitted') throw bad('الفاتورة مرسلة مسبقاً');
+  if (inv.einv_status === 'demo' || process.env.DEMO_MODE === '1') throw bad('هذه نسخة عرض — بياناتها وهمية ولا تُرسل لجوفوترة أبداً');
   const icv = inv.einv_icv || nextICV(inv.branch_id);
   const { xml, uuid } = buildInvoiceXML(inv, { icv, uuid: inv.einv_uuid || undefined });
   run('UPDATE invoices SET einv_icv = ?, einv_uuid = ? WHERE id = ?', [icv, uuid, inv.id]);
@@ -31,7 +32,7 @@ async function submit(invoiceId, ctx) {
 
 export async function autoSubmit(invoiceId) {
   const cfg = branchEinvoice(one('SELECT branch_id FROM invoices WHERE id = ?', [invoiceId])?.branch_id);
-  if (!cfg.enabled || cfg.mode !== 'auto' || !cfg.client_id) return;
+  if (!cfg.enabled || cfg.mode !== 'auto' || !cfg.client_id || process.env.DEMO_MODE === '1') return;
   try { await submit(invoiceId, { user: null, ip: 'auto' }); } catch (e) { console.warn('[jofotara] auto submit failed', invoiceId, e.message); }
 }
 
@@ -57,8 +58,9 @@ export function preflight(branchId) {
       add(Math.abs(totals.payable - inv.total) < 0.001, `ملف XML لآخر فاتورة (${inv.number}) يطابق مبلغها`, `فرق ${(totals.payable - inv.total).toFixed(3)} د.أ — راجع الخصومات`);
     } catch (e) { add(false, 'توليد ملف XML', e.message); }
   }
-  const pending = one(`SELECT COUNT(*) n FROM invoices WHERE branch_id = ? AND status = 'issued' AND COALESCE(einv_status,'') != 'submitted'`, [branchId]).n;
-  return { ready: checks.every((c) => c.ok), enabled: !!cfg.enabled, mode: cfg.mode, checks, pending };
+  const pending = one(`SELECT COUNT(*) n FROM invoices WHERE branch_id = ? AND status = 'issued' AND COALESCE(einv_status,'') NOT IN ('submitted','demo')`, [branchId]).n;
+  const demo = one(`SELECT COUNT(*) n FROM invoices WHERE branch_id = ? AND einv_status = 'demo'`, [branchId]).n;
+  return { ready: checks.every((c) => c.ok), enabled: !!cfg.enabled, mode: cfg.mode, checks, pending, demo, demoMode: process.env.DEMO_MODE === '1' };
 }
 
 export default (r) => {

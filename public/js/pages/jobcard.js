@@ -112,7 +112,7 @@ export default async function (el, [id], { setTitle, setSub }) {
               <div class="row"><span class="grow muted">المدفوع</span><span class="num">${money(inv.paid, 3)}</span></div>
               ${inv.balance > 0.0005 ? html`<div class="row"><b class="grow c-warn">المتبقي (ذمم)</b><b class="num c-warn">${money(inv.balance, 3)}</b></div>` : ''}
               <div class="xs muted">صدرت ${fdt(inv.issued_at)} بواسطة ${inv.issued_by_name || '—'}</div>
-              ${inv.einv_status ? html`<div class="xs">${icon('file', 'sm')} جوفوترة: <b>${{ submitted: 'مرسلة ✓', rejected: 'مرفوضة', error: 'خطأ', credited: 'إشعار دائن' }[inv.einv_status] || inv.einv_status}</b></div>` : ''}` : ''}
+              ${inv.einv_status ? html`<div class="xs">${icon('file', 'sm')} جوفوترة: <b>${{ submitted: 'مرسلة ✓', rejected: 'مرفوضة', error: 'خطأ', credited: 'إشعار دائن', demo: 'بيانات عرض — لا تُرسل' }[inv.einv_status] || inv.einv_status}</b></div>` : ''}` : ''}
             ${inv.status === 'void' ? html`<div class="alert alert-alert"><span class="ic-box">${icon('alert', 'sm')}</span><div class="small"><b>ملغاة</b> بواسطة ${inv.voided_by_name} — ${fdt(inv.voided_at)}<br>السبب: ${inv.void_reason}</div></div>` : ''}
           </div>
           <div class="col mt" style="gap:8px">
@@ -122,7 +122,9 @@ export default async function (el, [id], { setTitle, setSub }) {
             ${inv.status !== 'draft' ? html`<button class="btn block" data-act="print">${icon('print', 'sm')} طباعة الفاتورة</button>` : ''}
             ${inv.visit_id && inv.status !== 'void' && !inv.exited_at && inv.customer_phone ? html`<button class="btn block" data-act="ready">${icon('chat', 'sm')} أبلغ العميل: السيارة جاهزة</button>` : ''}
             ${inv.status === 'issued' && inv.customer_phone ? html`<button class="btn block" data-act="receipt">${icon('chat', 'sm')} أرسل رابط الفاتورة للعميل</button>` : ''}
-            ${inv.status === 'issued' && can('invoices.void') ? html`<button class="btn danger block" data-act="void">${icon('x', 'sm')} إلغاء الفاتورة</button>` : ''}
+            ${inv.status === 'issued' && can('invoices.void') && inv.lines.some((l) => l.item_id && l.qty - (l.returned || 0) > 0) && inv.balance < 0.001 ? html`<button class="btn block" data-act="return">${icon('box', 'sm')} إرجاع قطعة / منتج</button>` : ''}
+            ${inv.returns?.length ? html`<div class="alert alert-warn"><span class="ic-box">${icon('box', 'sm')}</span><div class="small"><b>مرتجعات:</b> ${inv.returns.map((r) => html`<div>${r.qty} × ${r.description} — ${money(r.amount, 3)} د.أ (${PAY[r.method] || r.method}) · ${r.user_name || ''} ${fdt(r.created_at)}<br><span class="xs muted">${r.reason}</span></div>`)}</div></div>` : ''}
+            ${inv.status === 'issued' && can('invoices.void') && !inv.returns?.length ? html`<button class="btn danger block" data-act="void">${icon('x', 'sm')} إلغاء الفاتورة</button>` : ''}
             ${draft && can('invoices.create') ? html`<button class="btn ghost block small" data-act="cancel">${icon('trash', 'sm')} إلغاء أمر العمل</button>` : ''}
             ${inv.status !== 'draft' && inv.visit_id && !inv.exited_at && can('visits.manage') ? html`<button class="btn block" data-act="exit">${icon('logout', 'sm')} تسجيل خروج السيارة</button>` : ''}
             ${draft && can('visits.manage') && !inv.lines.length ? '' : ''}
@@ -203,6 +205,24 @@ export default async function (el, [id], { setTitle, setSub }) {
         pts = Number(String(v).replace(/[^\d]/g, '')) || 0;
       }
       try { inv = await api(`/invoices/${id}/points`, { method: 'POST', body: { points: pts } }); render(); } catch (err) { errToast(err); }
+    }
+    if (a === 'return') {
+      const items = inv.lines.filter((l) => l.item_id && l.qty - (l.returned || 0) > 0);
+      modal({
+        title: 'إرجاع قطعة / منتج', body: html`<form class="form" id="retf">
+          ${items.map((l) => html`<div class="row" style="gap:8px"><span class="grow small">${l.description} <span class="xs muted">(المتبقي ${qty(l.qty - (l.returned || 0))})</span></span>
+            <input class="input num" style="width:90px" type="number" step="any" min="0" max="${l.qty - (l.returned || 0)}" name="q${l.id}" value="0"></div>`)}
+          <label>طريقة الاسترداد<select class="input" name="method">${['cash', 'card', 'cliq'].map((m) => html`<option value="${m}">${PAY[m]}</option>`)}</select></label>
+          <label>سبب الإرجاع<input class="input" name="reason" required minlength="3" placeholder="مثال: القطعة لا تناسب السيارة — سليمة"></label>
+          <div class="xs muted">ترجع الكمية للمخزون، ويُسجل استرداد وقيد عكسي واحد لكل صنف باسمك في سجل التدقيق.</div>
+          <button class="btn gold block">تأكيد الإرجاع</button></form>`,
+        onMount: (m) => m.el.querySelector('#retf').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const f = new FormData(e.target);
+          const lines = items.map((l) => ({ line_id: l.id, qty: Number(f.get('q' + l.id)) || 0 })).filter((x) => x.qty > 0);
+          try { inv = await api(`/invoices/${id}/return`, { method: 'POST', body: { lines, method: f.get('method'), reason: f.get('reason') } }); m.close(); toast('تم الإرجاع والاسترداد'); render(); } catch (err) { errToast(err); }
+        }),
+      });
     }
     if (a === 'void') {
       const reason = await confirmBox(`سيتم إلغاء الفاتورة ${inv.number} بقيمة ${money(inv.total, 3)} د.أ وإرجاع المنتجات للمخزون. لا يمكن التراجع، ويُسجل الإلغاء باسمك في سجل التدقيق.`, { title: 'إلغاء الفاتورة', danger: true, ok: 'تأكيد الإلغاء', reason: true, placeholder: 'سبب الإلغاء (إلزامي)' });

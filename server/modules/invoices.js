@@ -34,6 +34,8 @@ export function getInvoice(id, user) {
     : [];
   for (const l of inv.lines) l.consumables = cons.filter((c) => c.line_id === l.id);
   inv.payments = all('SELECT p.*, u.name user_name FROM payments p LEFT JOIN users u ON u.id = p.user_id WHERE p.invoice_id = ? ORDER BY p.id', [id]);
+  inv.returns = all('SELECT r.*, u.name user_name, l.description FROM invoice_returns r LEFT JOIN users u ON u.id = r.user_id LEFT JOIN invoice_lines l ON l.id = r.line_id WHERE r.invoice_id = ? ORDER BY r.id', [id]);
+  for (const l of inv.lines) l.returned = round3(inv.returns.filter((r) => r.line_id === l.id).reduce((a, r) => a + r.qty, 0));
   inv.balance = round3(inv.total - inv.paid);
   inv.stays = inv.visit_id ? staysForVisit(inv.visit_id) : [];
   inv.subscription = inv.status === 'draft' && inv.plate ? activeSubscription(inv.branch_id, inv.plate, 'wash') : null;
@@ -343,6 +345,7 @@ export default (r) => {
     ownRow('invoices', id, ctx);
     const before = getInvoice(id);
     if (before.status !== 'issued') throw bad('يمكن إلغاء الفواتير الصادرة فقط');
+    if (before.returns.length) throw bad('على الفاتورة مرتجعات جزئية — أرجع باقي القطع من زر الإرجاع بدل إلغاء الفاتورة كاملة');
     tx(() => {
       for (const l of before.lines) {
         if (l.item_id) moveStock({ item_id: l.item_id, type: 'return', qty: l.qty, unit_cost: l.unit_cost, ref_type: 'invoice_void', ref_id: id, user_id: ctx.user.id });
@@ -357,6 +360,40 @@ export default (r) => {
       summary: `إلغاء الفاتورة ${before.number} بقيمة ${before.total} د.أ`, reason,
       before: { number: before.number, total: before.total, lines: before.lines.map((l) => [l.description, l.qty, l.line_total]) },
     });
+    return getInvoice(id, ctx.user);
+  });
+
+  // ---- partial return of products from a paid invoice (one reversing entry per return, stock back, refund) ----
+  r.post('/api/invoices/:id/return', perm('invoices.void'), (ctx) => {
+    const id = Number(ctx.params.id);
+    ownRow('invoices', id, ctx);
+    const inv = getInvoice(id);
+    if (inv.status !== 'issued') throw bad('الإرجاع للفواتير الصادرة فقط');
+    if (inv.total - inv.paid > 0.001) throw bad('الفاتورة غير مسددة بالكامل — حصّل الباقي أولاً أو ألغِ الفاتورة');
+    const reason = str(ctx.body.reason, 300);
+    if (!reason || reason.length < 3) throw bad('اكتب سبب الإرجاع');
+    const req = (Array.isArray(ctx.body.lines) ? ctx.body.lines : []).filter((x) => num(x.qty) > 0);
+    if (!req.length) throw bad('اختر القطع المرتجعة وكمياتها');
+    const method = ['cash', 'card', 'cliq'].includes(ctx.body.method) ? ctx.body.method : (inv.payments.find((p) => p.amount > 0)?.method || 'cash');
+    const sumLines = inv.lines.reduce((s, l) => s + l.line_total, 0) || 1;
+    const done = [];
+    tx(() => {
+      for (const x of req) {
+        const l = inv.lines.find((y) => y.id === Number(x.line_id));
+        if (!l || !l.item_id) throw bad('يمكن إرجاع القطع والمنتجات فقط (الخدمات لا تُرجع)');
+        const q = round3(num(x.qty));
+        if (q > round3(l.qty - l.returned) + 1e-9) throw bad(`الكمية المرتجعة من ${l.description} أكبر من المتبقي (${round3(l.qty - l.returned)})`);
+        const amount = round3((inv.total * (l.line_total * q / l.qty)) / sumLines); // discount and tax spread pro-rata
+        const tax = round3(inv.total ? (amount * inv.tax) / inv.total : 0);
+        const cost = round3(q * l.unit_cost);
+        const rid = insert('invoice_returns', { branch_id: inv.branch_id, invoice_id: id, line_id: l.id, item_id: l.item_id, dept: l.dept, qty: q, amount, tax, cost, method, reason, user_id: ctx.user.id });
+        moveStock({ item_id: l.item_id, type: 'return', qty: q, unit_cost: l.unit_cost, ref_type: 'invoice_return', ref_id: rid, user_id: ctx.user.id, note: reason });
+        insert('payments', { branch_id: inv.branch_id, kind: 'refund', invoice_id: id, customer_id: inv.customer_id, amount: -amount, method, user_id: ctx.user.id, note: `مرتجع #${rid}: ${q} × ${l.description}` });
+        done.push({ id: rid, description: l.description, qty: q, amount });
+      }
+    });
+    const total = round3(done.reduce((a, d) => a + d.amount, 0));
+    audit(ctx, 'return', 'invoice', id, { summary: `مرتجع من الفاتورة ${inv.number}: ${done.map((d) => `${d.qty} × ${d.description}`).join('، ')} — استرداد ${total} د.أ`, reason });
     return getInvoice(id, ctx.user);
   });
 

@@ -35,6 +35,11 @@ export default async function (el, _, { setSub }) {
     </div>
   </div>
 
+  ${d.targets ? html`<div class="card pad mt"><div class="row wrap" style="gap:18px">
+    <b class="small">${icon('trend', 'sm')} هدف اليوم</b>
+    ${[['wash', 'زيارات اكتمل فيها الغسيل'], ['other', 'زيارات خدمات أخرى']].map(([k, lb]) => { const t = d.targets[k]; const p = Math.min(100, Math.round((t.done / Math.max(1, t.target)) * 100)); return html`<div class="grow" style="min-width:200px"><div class="row small"><span class="grow">${lb}</span><b class="num">${t.done} / ${t.target}</b></div><div style="height:8px;background:var(--bg-2);border-radius:6px;margin-top:4px;overflow:hidden"><div style="height:100%;width:${p}%;background:${p >= 100 ? 'var(--good)' : 'var(--gold)'}"></div></div></div>`; })}
+    <div class="xs muted">${d.targets.both} زيارة في الهدفين معاً (غسيل + خدمة أخرى) · ${d.targets.visits} زيارة مكتملة · ${d.targets.waiting} ما زالت داخل المركز (لا تُعد فقداً للإيراد)</div>
+  </div></div>` : ''}
   <div class="dept-strip mt">
     ${d.depts.map((x) => html`<a class="card dept-card" style="--dc:${x.color}" href="#/departments?dept=${x.code}">
       <div class="nm"><span class="dot" style="background:${x.color}"></span>${x.name}</div>

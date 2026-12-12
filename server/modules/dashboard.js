@@ -1,6 +1,6 @@
 import { systemDay } from '../lib/linked.js';
 // Owner dashboard (designed for the iPhone first)
-import { all, one, val, today, addDays } from '../core/db.js';
+import { all, one, val, today, addDays, getSetting } from '../core/db.js';
 import { perm, can, canDept } from '../core/auth.js';
 import { forbidden } from '../core/http.js';
 import { dateRange } from '../lib/util.js';
@@ -55,10 +55,21 @@ export default (r) => {
     const drafts = val(`SELECT COUNT(*) FROM purchases WHERE status = 'draft' AND branch_id = ?`, [B]);
     if (drafts) alerts.push({ level: 'info', icon: 'cart', text: `${drafts} طلب شراء بانتظار الاعتماد`, link: '#/inventory?tab=purchases' });
     const openNow = val(`SELECT COUNT(*) FROM visits WHERE status = 'open' AND branch_id = ?`, [B]);
+    // sensitive accounts (owner / managers / accountant) without two-step verification
+    if (can(ctx.user, 'users.manage')) {
+      const weak = all(`SELECT name FROM users WHERE active = 1 AND COALESCE(totp_enabled, 0) = 0 AND role IN ('owner','manager','branch_manager','accountant')`);
+      if (weak.length) alerts.push({ level: 'warn', icon: 'shield', text: `${weak.length} حساب حساس بدون التحقق بخطوتين (${weak.slice(0, 3).map((u) => u.name).join('، ')}) — فعّله قبل التشغيل الفعلي`, link: '#/settings?tab=users' });
+    }
+    // daily targets: unique visits with a completed wash vs visits with any other service (and the overlap)
+    const tg = { wash: 50, other: 20, ...(getSetting('targets', {}) || {}) };
+    const done = all(`SELECT COALESCE('v' || i.visit_id, 'i' || i.id) k, MAX(l.dept = 'wash') w, MAX(l.dept != 'wash') o FROM invoices i JOIN invoice_lines l ON l.invoice_id = i.id
+                      WHERE i.status = 'issued' AND i.branch_id = ? AND date(i.issued_at) = ? GROUP BY k`, [B, date]);
+    const targets = { wash: { done: done.filter((x) => x.w).length, target: Number(tg.wash) || 50 }, other: { done: done.filter((x) => x.o).length, target: Number(tg.other) || 20 },
+      both: done.filter((x) => x.w && x.o).length, visits: done.length, waiting: openNow };
     const lastInvoices = all(
       `SELECT i.id, i.number, i.total, i.payment_method, i.issued_at, v.plate FROM invoices i LEFT JOIN vehicles v ON v.id = i.vehicle_id
        WHERE i.status='issued' AND i.branch_id = ? ORDER BY i.issued_at DESC LIMIT 8`, [B]);
     const linked = all('SELECT * FROM linked_systems WHERE active = 1 AND branch_id = ? ORDER BY id', [B]).map((x) => systemDay(x, date));
-    return { ...k, linked, series: dailySeries(14, date, B), alerts, openNow, camera: { entries: cam.cameraEntries, invoices: cam.invoices, pending: cam.pending }, forecast: trafficForecast(date, 6, B), lastInvoices };
+    return { ...k, linked, series: dailySeries(14, date, B), alerts, openNow, targets, camera: { entries: cam.cameraEntries, invoices: cam.invoices, pending: cam.pending }, forecast: trafficForecast(date, 6, B), lastInvoices };
   });
 };

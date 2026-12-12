@@ -7,7 +7,10 @@ import { askManager, llmAvailable } from '../lib/llm.js';
 
 function persistDecisions(date, decisions, branch) {
   for (const d of decisions) {
-    if (one('SELECT id FROM ai_decisions WHERE date = ? AND title = ? AND branch_id = ?', [date, d.title, branch])) continue;
+    // same decision with an updated count (e.g. 'review 3 gaps' → 'review 5 gaps') updates the open one instead of piling up
+    const key = (t) => String(t).replace(/[\d.,]+/g, '#');
+    const same = all('SELECT id, title, status FROM ai_decisions WHERE date = ? AND agent = ? AND branch_id = ?', [date, d.agent, branch]).find((x) => key(x.title) === key(d.title));
+    if (same) { if (same.status === 'proposed' && same.title !== d.title) run('UPDATE ai_decisions SET title = ?, detail = ? WHERE id = ?', [d.title, d.detail, same.id]); continue; }
     insert('ai_decisions', { branch_id: branch, date, agent: d.agent, title: d.title, detail: d.detail, impact: d.impact, payload: JSON.stringify({ type: d.type, ...(d.payload || {}) }) });
   }
 }
@@ -56,8 +59,9 @@ export default (r) => {
           purchaseId = purchaseId || id;
         }
       }
-      run('UPDATE ai_decisions SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?', [
-        action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'done', ctx.user.id, nowLocal(), d.id,
+      const outcome = { ...payload, result: { action, note: str(ctx.body.note, 300) || null, purchase_id: purchaseId, at: nowLocal() } };
+      run('UPDATE ai_decisions SET status = ?, decided_by = ?, decided_at = ?, payload = ? WHERE id = ?', [
+        action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'done', ctx.user.id, nowLocal(), JSON.stringify(outcome), d.id,
       ]);
     });
     audit(ctx, 'ai_decision', 'ai_decision', d.id, { summary: `${action === 'approve' ? 'اعتماد' : action === 'reject' ? 'رفض' : 'إنجاز'} قرار: ${d.title}`, reason: str(ctx.body.note) });

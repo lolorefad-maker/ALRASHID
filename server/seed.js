@@ -374,13 +374,16 @@ tx(() => {
   // one car left without invoice + a couple of voids for the audit trail
   const someVisit = one(`SELECT id FROM visits WHERE date(entered_at) = ? AND branch_id = ? LIMIT 1`, [addDays(today(), -3), B]);
   if (someVisit) run(`UPDATE visits SET status='left_unbilled' WHERE id = ?`, [someVisit.id]);
-  const toVoid = all(`SELECT id, number, total, paid FROM invoices WHERE status='issued' AND branch_id = ? AND date(issued_at) BETWEEN ? AND ? ORDER BY random() LIMIT 3`, [B, addDays(today(), -6), addDays(today(), -1)]);
+  const toVoid = all(`SELECT id, number, total, paid, issued_at FROM invoices WHERE status='issued' AND branch_id = ? AND date(issued_at) BETWEEN ? AND ? ORDER BY random() LIMIT 3`, [B, addDays(today(), -6), addDays(today(), -1)]);
   for (const v of toVoid) {
     const reason = pick(['خطأ في اختيار الخدمة — أعيد إصدارها', 'العميل ألغى الطلب قبل البدء', 'تكرار الفاتورة بالخطأ']);
+    const voidedAt = one(`SELECT datetime(?, '+20 minutes') t`, [v.issued_at]).t;
     for (const l of all('SELECT * FROM invoice_lines WHERE invoice_id = ? AND item_id IS NOT NULL', [v.id]))
-      ins('stock_moves', { item_id: l.item_id, type: 'return', qty: l.qty, unit_cost: l.unit_cost, ref_type: 'invoice_void', ref_id: v.id, user_id: cashierId });
-    if (v.paid) ins('payments', { invoice_id: v.id, amount: -v.paid, method: 'cash', user_id: cashierId, note: 'استرداد بسبب إلغاء الفاتورة', kind: 'refund' });
-    run(`UPDATE invoices SET status='void', void_reason=?, voided_by=?, voided_at=datetime(issued_at, '+20 minutes'), paid=0 WHERE id=?`, [reason, cashierId, v.id]);
+      ins('stock_moves', { item_id: l.item_id, type: 'return', qty: l.qty, unit_cost: l.unit_cost, ref_type: 'invoice_void', ref_id: v.id, user_id: cashierId, created_at: voidedAt });
+    for (const c of all('SELECT lc.* FROM line_consumables lc JOIN invoice_lines l ON l.id = lc.line_id WHERE l.invoice_id = ?', [v.id]))
+      ins('stock_moves', { item_id: c.item_id, type: 'return', qty: c.qty, unit_cost: c.unit_cost, ref_type: 'invoice_void', ref_id: v.id, user_id: cashierId, created_at: voidedAt });
+    if (v.paid) ins('payments', { invoice_id: v.id, amount: -v.paid, method: (one(`SELECT method FROM payments WHERE invoice_id = ? AND amount > 0 ORDER BY id LIMIT 1`, [v.id])?.method) || 'cash', user_id: cashierId, note: 'استرداد بسبب إلغاء الفاتورة', kind: 'refund', received_at: voidedAt });
+    run(`UPDATE invoices SET status='void', void_reason=?, voided_by=?, voided_at=?, paid=0 WHERE id=?`, [reason, cashierId, voidedAt, v.id]);
     ins('audit_log', { at: nowLocal(), user_id: cashierId, user_name: B === 1 ? 'منى خليل' : `كاشير ${cfg.short}`, action: 'void', entity: 'invoice', entity_id: String(v.id), summary: `إلغاء الفاتورة ${v.number} بقيمة ${v.total} د.أ`, reason });
   }
   run('UPDATE branches SET next_seq = ? WHERE id = ?', [invoiceSeq, B]);
@@ -396,7 +399,7 @@ tx(() => {
     const purchaseQty = need - openQty;
     ins('stock_moves', { item_id: it.id, type: 'opening', qty: openQty, unit_cost: it.cost, ref_type: 'opening', note: 'رصيد افتتاحي', created_at: opening });
     if (purchaseQty > 0) {
-      const at = addDays(START, 28) + ' 10:00:00';
+      const at = addDays(START, Math.min(28, Math.floor(DEMO_DAYS / 2))) + ' 10:00:00'; // never after today
       let po = one(`SELECT id FROM purchases WHERE supplier_id = ? AND source = 'seed' AND branch_id = ?`, [it.supplier_id, B]);
       if (!po) po = { id: ins('purchases', { supplier_id: it.supplier_id, status: 'received', source: 'seed', created_by: ownerId, created_at: at, approved_by: ownerId, approved_at: at, received_at: at, note: 'طلب توريد دوري' }) };
       ins('purchase_lines', { purchase_id: po.id, item_id: it.id, qty: purchaseQty, unit_cost: it.cost });
@@ -446,6 +449,13 @@ for (const b of [1, 2, 3]) {
   run(`INSERT INTO sub_plans(branch_id, name, price, days, washes, dept) VALUES (?, 'باقة 4 غسلات شهرية', 18, 30, 4, 'wash')`, [b]);
   run(`INSERT INTO sub_plans(branch_id, name, price, days, washes, dept) VALUES (?, 'غسيل غير محدود — شهر', 35, 30, NULL, 'wash')`, [b]);
 }
+{
+  const slotsToday = [['10:00', 'wash', 'غسيل خارجي وداخلي'], ['11:30', 'oil', 'تغيير زيت + فلتر'], ['13:00', 'tires', 'ترصيص وميزان'], ['16:30', 'wash', 'غسيل VIP']];
+  slotsToday.forEach(([t, dept, note], i) => run(`INSERT INTO appointments(branch_id, name, phone, plate, dept, start_at, minutes, status, source, notes) VALUES (1, ?, ?, ?, ?, ?, ?, 'booked', ?, ?)`,
+    [['خالد العمري', 'رنا حداد', 'محمد الزعبي', 'سامر النابلسي'][i], '0790000' + String(101 + i), ['22-41871', '13-55210', '41-30922', '10-77341'][i], dept, today() + ' ' + t + ':00', dept === 'wash' ? 40 : 30, i % 2 ? 'online' : 'staff', note]));
+}
+// demo invoices are fictitious: they are never queued for JoFotara (the national e-invoicing system)
+run(`UPDATE invoices SET einv_status = 'demo' WHERE status IN ('issued','void') AND einv_status IS NULL`);
 console.log('  posting journal entries…');
 console.log('  ✓ journal entries:', postPending());
 

@@ -46,6 +46,7 @@ export default async function (el, _, { setSub }) {
           <div class="card-b col" style="gap:10px">${decisions.length ? decisions.map((d) => html`<div class="alert ${d.status === 'proposed' ? 'alert-info' : d.status === 'approved' ? 'alert-good' : ''}" style="flex-direction:column;gap:6px">
             <div class="row" style="width:100%"><b class="grow small">${d.title}</b><span class="badge">${agents.find((x) => x.id === d.agent)?.name || ''}</span></div>
             <div class="xs muted">${d.detail}</div>
+            ${d.payload?.owner ? html`<div class="xs">المسؤول: <b>${d.payload.owner}</b> · الموعد: <b class="num">${d.payload.due}</b>${d.payload.result ? html` · النتيجة: ${d.payload.result.purchase_id ? html`<a href="#/inventory?tab=purchases">طلب شراء #${d.payload.result.purchase_id} (مسودة للمراجعة)</a>` : d.payload.result.note || { approve: 'معتمد', reject: 'مرفوض', done: 'منجز' }[d.payload.result.action]}` : ''}</div>` : ''}
             ${d.status === 'proposed' && can('ai.decide') ? html`<div class="row"><button class="btn xs good" data-dec="approve" data-id="${d.id}">${icon('check', 'sm')} اعتماد</button><button class="btn xs ghost" data-dec="reject" data-id="${d.id}">رفض</button></div>`
               : html`<span class="badge ${d.status === 'approved' ? 'good' : d.status === 'rejected' ? '' : 'info'}">${{ approved: 'معتمد', rejected: 'مرفوض', done: 'منجز', proposed: 'مقترح' }[d.status]}</span>`}
           </div>`) : empty('لا توجد قرارات اليوم')}</div></div>

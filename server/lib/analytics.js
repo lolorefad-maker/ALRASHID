@@ -29,6 +29,10 @@ export function deptRevenue(fromTs, toTs, b = null) {
   const factor = prices_include_tax ? 1 / (1 + rate / 100) : 1;
   const map = {};
   for (const r of rows) map[r.dept] = { gross: r3(r.gross), revenue: r3(r.gross * factor), cost: r3(r.cost), invoices: r.invoices, lines: r.lines };
+  for (const x of all(`SELECT dept, SUM(amount) g, SUM(cost) c FROM invoice_returns WHERE created_at BETWEEN ? AND ? ${BR(b, 'branch_id')} GROUP BY dept`, [fromTs, toTs])) {
+    const m = (map[x.dept] ||= { gross: 0, revenue: 0, cost: 0, invoices: 0, lines: 0 });
+    m.gross = r3(m.gross - x.g); m.revenue = r3(m.gross * factor); m.cost = r3(m.cost - x.c);
+  }
   return map;
 }
 
@@ -291,7 +295,7 @@ export function cameraReconciliation(date = today(), b = null) {
     `SELECT i.number, i.branch_id, v.plate FROM invoices i LEFT JOIN vehicles v ON v.id = i.vehicle_id
      WHERE i.status = 'issued' AND i.visit_id IS NOT NULL AND i.issued_at BETWEEN ? AND ? ${BR(b, 'i.branch_id')}`, [date + ' 00:00:00', addDays(date, 1) + ' 06:00:00']
   );
-  const visits = all(`SELECT id, plate, status, source, branch_id FROM visits WHERE date(entered_at) = ? ${BR(b, 'branch_id')}`, [date]);
+  const visits = all(`SELECT id, plate, status, source, branch_id, exited_at FROM visits WHERE date(entered_at) = ? ${BR(b, 'branch_id')}`, [date]);
   const invoiced = new Set(matchable.map((i) => i.branch_id + '|' + i.plate));
   const seen = new Set(entries.filter((e) => e.plate).map((e) => e.branch_id + '|' + e.plate));
   // invoiced cars the camera never "saw" under their real plate — the likely true identity of a misread
@@ -299,12 +303,15 @@ export function cameraReconciliation(date = today(), b = null) {
   const unmatched = entries.filter((e) => e.plate && !invoiced.has(e.branch_id + '|' + e.plate)).map((e) => {
     const visit = visits.find((v) => v.plate === e.plate && v.branch_id === e.branch_id);
     const near = orphanInv.filter((i) => i.branch_id === e.branch_id && plateDistance(i.plate, e.plate) <= 1);
-    return { ...e, visit_status: visit?.status || null, likely: near.length === 1 ? { plate: near[0].plate, invoice: near[0].number } : null };
+    return { ...e, visit_status: visit?.status || null, in_service: visit?.status === 'open' && !visit?.exited_at, likely: near.length === 1 ? { plate: near[0].plate, invoice: near[0].number } : null };
   });
+  const inService = unmatched.filter((u) => u.in_service && !['explained', 'violation'].includes(u.review_status)).length; // still being served: not an exception yet
+  const open = (u) => !['explained', 'violation'].includes(u.review_status) && !u.in_service;
   return {
     date, cameraEntries: entries.length, rawEvents: events.length, invoices: issued.length, visits: visits.length,
-    anonymous: entries.filter((e) => !e.plate).length, gap: entries.length - issued.length, unmatched,
-    pending: unmatched.filter((u) => !['explained', 'violation'].includes(u.review_status)).length,
+    anonymous: entries.filter((e) => !e.plate).length, gap: entries.length - issued.length, unmatched, inService,
+    noVisit: unmatched.filter((u) => open(u) && !u.visit_status).length, leftUnbilled: unmatched.filter((u) => open(u) && u.visit_status).length,
+    pending: unmatched.filter(open).length,
     likelyMisreads: unmatched.filter((u) => u.likely && !['explained', 'violation'].includes(u.review_status)).length,
     violations: unmatched.filter((u) => u.review_status === 'violation').length,
   };

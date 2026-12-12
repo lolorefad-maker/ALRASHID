@@ -26,7 +26,7 @@ for (const br of q('SELECT id, name FROM branches ORDER BY id')) {
 
     // ---- عمر (accountant) ----
     const inv = q(`SELECT * FROM invoices WHERE status='issued' AND date(issued_at)=? AND branch_id=?`, [date, br.id]);
-    const gross = inv.reduce((s, i) => s + i.total, 0);
+    const gross = inv.reduce((s, i) => s + i.total, 0) - q(`SELECT COALESCE(SUM(amount),0) s FROM invoice_returns WHERE branch_id=? AND date(created_at)=?`, [br.id, date])[0].s; // partial returns reduce the day's sales
     ok(near(pick(R.omar.findings[0].text, /إيرادات اليوم ([\d,.]+)/), gross, 0.01), `عمر: revenue ${pick(R.omar.findings[0].text, /إيرادات اليوم ([\d,.]+)/)} = DB ${gross.toFixed(3)}`);
     ok(pick(R.omar.findings[0].text, /من (\d+|فاتورة|فاتورتين)/) === inv.length || (inv.length === 1 && /فاتورة،/.test(R.omar.findings[0].text)) || (inv.length === 2 && /فاتورتين/.test(R.omar.findings[0].text)), `عمر: invoice count ${inv.length}`);
     const cl = q(`SELECT * FROM cash_closings WHERE date=? AND branch_id=? ORDER BY id DESC LIMIT 1`, [date, br.id])[0];
@@ -70,7 +70,8 @@ for (const br of q('SELECT id, name FROM branches ORDER BY id')) {
 
     // ---- ليان (marketing) ----
     const deptGross = (from, to) => Object.fromEntries(q(`SELECT l.dept, SUM(l.line_total * (CASE WHEN i.subtotal>0 THEN (i.subtotal-i.discount)/i.subtotal ELSE 1 END) * (CASE WHEN i.subtotal-i.discount>0 THEN i.total/(i.subtotal-i.discount) ELSE 1 END)) g FROM invoice_lines l JOIN invoices i ON i.id=l.invoice_id WHERE i.status='issued' AND i.branch_id=? AND date(i.issued_at) BETWEEN ? AND ? GROUP BY l.dept`, [br.id, from, to]).map((r) => [r.dept, r.g]));
-    const tw = deptGross(addDays(date, -6), date), lw = deptGross(addDays(date, -13), addDays(date, -7));
+    const netOfReturns = (m, from, to) => { for (const r of q(`SELECT dept, SUM(amount) a FROM invoice_returns WHERE branch_id=? AND date(created_at) BETWEEN ? AND ? GROUP BY dept`, [br.id, from, to])) m[r.dept] = (m[r.dept] || 0) - r.a; return m; };
+    const tw = netOfReturns(deptGross(addDays(date, -6), date), addDays(date, -6), date), lw = netOfReturns(deptGross(addDays(date, -13), addDays(date, -7)), addDays(date, -13), addDays(date, -7));
     for (const d of R.layan.wow) ok(near(d.thisWeek, tw[d.code] || 0, Math.max(0.05, (tw[d.code] || 0) * 0.002)) && near(d.lastWeek, lw[d.code] || 0, Math.max(0.05, (lw[d.code] || 0) * 0.002)), `ليان: ${d.name} week ${d.thisWeek} vs ${(tw[d.code] || 0).toFixed(3)}, last ${d.lastWeek} vs ${(lw[d.code] || 0).toFixed(3)}`);
     for (const x of R.layan.findings.filter((x) => x.dept && x.level === 'warn')) { const d = R.layan.wow.find((w) => w.code === x.dept); ok(d.change <= -15, `ليان: drop alert for ${d.name} justified (${d.change}%)`); }
     const lapsed = R.layan.findings.find((x) => x.action === 'lapsed');
@@ -105,7 +106,9 @@ for (const br of q('SELECT id, name FROM branches ORDER BY id')) {
     const rec = R.zaid.reconciliation;
     ok(rec.cameraEntries === entries.length, `زيد: camera entries ${rec.cameraEntries} = ${entries.length} (after ${dedupe}-min de-duplication of ${ev.length} reads)`);
     ok(rec.unmatched.length === unmatched.length && unmatched.every((u) => rec.unmatched.some((x) => x.id === u.id)), `زيد: ${unmatched.length} cars without invoice, same cars`);
-    ok(rec.pending === unmatched.filter((u) => !['explained', 'violation'].includes(u.review_status)).length, `زيد: ${rec.pending} pending review`);
+    // a car still inside (visit open, no exit read) is being served — not an exception until it leaves (audit 12 Dec 2026)
+    const inside = new Set(q(`SELECT plate FROM visits WHERE date(entered_at) = ? AND status = 'open' AND exited_at IS NULL AND branch_id = ?`, [date, br.id]).map((r) => r.plate));
+    ok(rec.pending === unmatched.filter((u) => !['explained', 'violation'].includes(u.review_status) && !inside.has(u.plate)).length, `زيد: ${rec.pending} pending review (${rec.inService} still in service)`);
     ok(!R.zaid.findings.some((x) => /مخالفة/.test(x.text) && !/لا تُعتبر مخالفة|لا مخالفات/.test(x.text)) || rec.violations > 0, 'زيد: never calls anything a violation before a manager reviews it');
     const voids = q(`SELECT u.name, COUNT(*) n FROM invoices i JOIN users u ON u.id=i.voided_by WHERE i.status='void' AND i.branch_id=? AND i.voided_at BETWEEN ? AND ? GROUP BY u.id HAVING n>=3`, [br.id, addDays(date, -6) + ' 00:00:00', date + ' 23:59:59']);
     for (const x of voids) ok(all('zaid').includes(x.name), `زيد: ${x.name} has ${x.n} voids this week → flagged`);

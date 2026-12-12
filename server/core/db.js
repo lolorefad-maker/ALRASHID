@@ -272,6 +272,12 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS ix_msg_status ON messages(status, created_at);
 CREATE INDEX IF NOT EXISTS ix_msg_ref ON messages(kind, ref_type, ref_id);
+CREATE TABLE IF NOT EXISTS invoice_returns (
+  id INTEGER PRIMARY KEY, branch_id INTEGER NOT NULL REFERENCES branches(id), invoice_id INTEGER NOT NULL REFERENCES invoices(id), line_id INTEGER NOT NULL,
+  item_id INTEGER, dept TEXT NOT NULL, qty REAL NOT NULL, amount REAL NOT NULL, tax REAL DEFAULT 0, cost REAL DEFAULT 0, method TEXT DEFAULT 'cash',
+  reason TEXT, user_id INTEGER, created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_ret_inv ON invoice_returns(invoice_id);
 CREATE TABLE IF NOT EXISTS appointments (
   id INTEGER PRIMARY KEY, branch_id INTEGER NOT NULL REFERENCES branches(id), customer_id INTEGER, name TEXT NOT NULL, phone TEXT NOT NULL, plate TEXT,
   dept TEXT NOT NULL, service_id INTEGER, start_at TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 30, status TEXT DEFAULT 'booked',

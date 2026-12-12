@@ -1,6 +1,6 @@
 import { api, html, icon, $, on, money, state, can, table, fdt, PAY, toast, errToast, today, addDays, rangePicker, bindRange, qs, setQs, modal, esc } from '../lib.js';
 
-const ES = { submitted: ['good', 'مقبولة في جوفوترة'], rejected: ['bad', 'مرفوضة'], error: ['bad', 'خطأ اتصال'], credited: ['info', 'إشعار دائن'], credit_rejected: ['bad', 'إشعار دائن مرفوض'] };
+const ES = { submitted: ['good', 'مقبولة في جوفوترة'], rejected: ['bad', 'مرفوضة'], error: ['bad', 'خطأ اتصال'], credited: ['info', 'إشعار دائن'], credit_rejected: ['bad', 'إشعار دائن مرفوض'], demo: ['', 'بيانات عرض — لا تُرسل'] };
 
 export default async function (el, _, { setSub }) {
   let from = qs().from || addDays(today(), -6), to = qs().to || today();
@@ -8,7 +8,7 @@ export default async function (el, _, { setSub }) {
     setQs({ from, to });
     const cfg = state.meta.branch.einvoice;
     const [rows, pf] = await Promise.all([api(`/einvoice/list?from=${from}&to=${to}`), api('/einvoice/preflight')]);
-    const pending = rows.filter((r) => r.status === 'issued' && r.einv_status !== 'submitted');
+    const pending = rows.filter((r) => r.status === 'issued' && !['submitted', 'demo'].includes(r.einv_status));
     setSub(`${rows.length} فاتورة · ${pending.length} لم تُرسل`);
     el.innerHTML = String(html`
       <div class="grid g3 mb">
@@ -26,6 +26,7 @@ export default async function (el, _, { setSub }) {
         <div class="card pad"><div class="xs muted">بانتظار الإرسال</div><div class="b" style="font-size:28px">${pending.length}</div>
           ${pending.length && cfg.enabled ? html`<button class="btn primary block mt-s" data-bulk>${icon('upload', 'sm')} إرسال الكل</button>` : ''}</div>
       </div>
+      ${pf.demo || pf.demoMode ? html`<div class="alert alert-warn mb"><span class="ic-box">${icon('alert', 'sm')}</span><div class="small"><b>نسخة عرض:</b> ${pf.demo} فاتورة وهمية معزولة عن جوفوترة ولا يمكن إرسالها. قبل التشغيل الفعلي ابدأ بقاعدة بيانات نظيفة (بدون بيانات العرض) وجرّب الإصدار والإلغاء مع المحاسب في بيئة اختبار جوفوترة.</div></div>` : ''}
       <div class="card pad mb"><div class="row mb"><h3 style="margin:0;font-size:15px" class="grow">${icon('shield', 'sm')} جاهزية التشغيل الفعلي</h3><span class="badge ${pf.ready ? 'good' : 'warn'}">${pf.ready ? 'جاهز' : 'غير جاهز'}</span></div>
         <div class="col small" style="gap:6px">${pf.checks.map((c) => html`<div class="row"><span class="${c.ok ? 'c-good' : 'c-bad'}">${icon(c.ok ? 'check' : 'x', 'sm')}</span><span class="grow">${c.label}</span>${c.fix ? html`<span class="xs muted">${c.fix}</span>` : ''}</div>`)}</div>
         <div class="xs muted mt">خطوات التشغيل: (1) أكمل كل البنود أعلاه. (2) فعّل الإرسال "يدوي" وأرسل فاتورة واحدة صغيرة وتأكد أنها ظهرت في بوابة جوفوترة. (3) بعدها حوّل الوضع إلى "تلقائي". النظام لا يرسل أي فاتورة قبل التفعيل.</div></div>
@@ -36,9 +37,9 @@ export default async function (el, _, { setSub }) {
         { label: 'الضريبة', n: true, render: (r) => money(r.tax, 3) }, { label: 'الإجمالي', n: true, render: (r) => html`<b>${money(r.total, 3)}</b>` },
         { label: 'الحالة', render: (r) => (r.status === 'void' ? html`<span class="badge bad">ملغاة</span> ` : '') + (r.einv_status ? html`<span class="badge ${ES[r.einv_status]?.[0]}">${ES[r.einv_status]?.[1] || r.einv_status}</span>` : html`<span class="badge">لم تُرسل</span>`) },
         { label: '', render: (r) => html`<div class="row" style="gap:4px"><a class="btn xs" target="_blank" href="/api/einvoice/${r.id}/xml?branch=${state.meta.branch.id}">XML</a>
-          ${r.status === 'issued' && r.einv_status !== 'submitted' && cfg.enabled ? html`<button class="btn xs primary" data-send="${r.id}">إرسال</button>` : ''}
+          ${r.status === 'issued' && !['submitted', 'demo'].includes(r.einv_status) && cfg.enabled ? html`<button class="btn xs primary" data-send="${r.id}">إرسال</button>` : ''}
           ${r.status === 'void' && r.einv_status === 'submitted' && cfg.enabled ? html`<button class="btn xs" data-credit="${r.id}">إشعار دائن</button>` : ''}
-          ${r.einv_status ? html`<button class="btn xs ghost" data-resp="${r.id}">الرد</button>` : ''}</div>` },
+          ${r.einv_status && r.einv_status !== 'demo' ? html`<button class="btn xs ghost" data-resp="${r.id}">الرد</button>` : ''}</div>` },
       ], rows)}</div>`);
     el._pending = pending;
   }

@@ -85,7 +85,7 @@ function postInvoice(inv) {
 
 function postVoid(inv) {
   const { rev, cost } = invoiceSplit(inv);
-  const refunds = all(`SELECT method, -SUM(amount) a FROM payments WHERE invoice_id = ? AND (kind = 'refund' OR amount < 0) GROUP BY method`, [inv.id]);
+  const refunds = all(`SELECT method, -SUM(amount) a FROM payments WHERE invoice_id = ? AND (kind = 'refund' OR amount < 0) AND COALESCE(note, '') NOT LIKE 'مرتجع #%' GROUP BY method`, [inv.id]);
   const refunded = refunds.reduce((a, p) => a + p.a, 0);
   const lines = [
     ...Object.entries(rev).map(([d, v]) => ({ account: revAcc(d), debit: v, dept: d })),
@@ -98,6 +98,18 @@ function postVoid(inv) {
   return post(inv.branch_id, inv.voided_at, 'invoice_void', inv.id, `إلغاء فاتورة ${inv.number}: ${inv.void_reason || ''}`, lines);
 }
 
+function postReturn(r) {
+  const net = round3(r.amount - r.tax);
+  const inv = one('SELECT number FROM invoices WHERE id = ?', [r.invoice_id]);
+  return post(r.branch_id, r.created_at, 'invoice_return', r.id, `مرتجع #${r.id} من الفاتورة ${inv?.number || r.invoice_id}: ${r.reason || ''}`, [
+    { account: revAcc(r.dept), debit: net, dept: r.dept, label: 'مرتجع مبيعات' },
+    { account: acc('vat_out'), debit: r.tax, label: 'ضريبة مرتجع' },
+    { account: PAY_ACC[r.method] || '1100', credit: r.amount, label: 'استرداد للعميل' },
+    { account: acc('inventory'), debit: r.cost, label: 'إرجاع للمخزون' },
+    { account: cogsAcc(r.dept), credit: r.cost, dept: r.dept },
+  ]);
+}
+
 /** Post every operational document that has no journal entry yet. Returns number of new entries. */
 export function postPending(branchId = null) {
   const B = (col) => (branchId ? ` AND ${col} = ${Number(branchId)}` : '');
@@ -107,6 +119,7 @@ export function postPending(branchId = null) {
                            AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.ref_type='invoice' AND j.ref_id=i.id) ORDER BY issued_at`)) n += postInvoice(inv) ? 1 : 0;
     for (const inv of all(`SELECT * FROM invoices i WHERE status = 'void' ${B('i.branch_id')}
                            AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.ref_type='invoice_void' AND j.ref_id=i.id)`)) n += postVoid(inv) ? 1 : 0;
+    for (const x of all(`SELECT * FROM invoice_returns r WHERE 1=1 ${B('r.branch_id')} AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.ref_type='invoice_return' AND j.ref_id=r.id)`)) n += postReturn(x) ? 1 : 0;
     for (const p of all(`SELECT p.*, i.number FROM payments p LEFT JOIN invoices i ON i.id = p.invoice_id WHERE p.kind = 'collection' AND p.amount > 0 ${B('p.branch_id')}
                          AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.ref_type='payment' AND j.ref_id=p.id)`))
       n += post(p.branch_id, p.received_at, 'payment', p.id, `تحصيل ذمة ${p.number || ''}`, [
