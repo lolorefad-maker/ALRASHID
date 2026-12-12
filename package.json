@@ -1,0 +1,21 @@
+{
+  "name": "alrashed-os",
+  "version": "1.0.0",
+  "description": "Al-Rashed OS — نظام إدارة مركز الراشد لخدمات السيارات (مغسلة، بناشر، زيوت، كهرباء، إكسسوارات) مع محاسبة موحدة وموظفين افتراضيين بالذكاء الاصطناعي",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "seed": "node server/seed.js",
+    "seed:demo": "node server/seed.js --demo",
+    "backup": "node server/lib/backup.js --now"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "qrcode-generator": "^1.4.4"
+  }
+}

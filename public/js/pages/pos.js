@@ -1,0 +1,138 @@
+// Point of sale / cashier: cafeteria + counter sales. Barcode scanner (USB/Bluetooth), phone camera scan, or tap a product.
+import { api, html, icon, $, $$, on, money, qty, deptChip, dept, state, can, toast, errToast, modal, PAY, listenScanner, cameraScan, cameraScanSupported, DEPT_ICON, ftime, empty, esc } from '../lib.js';
+import { printReceipt } from './jobcard.js';
+
+const CAT_AR = { drink: 'مشروبات', hot_drink: 'ساخن', snack: 'سناكات', food: 'مأكولات', accessory: 'إكسسوارات', oil: 'زيوت', filter: 'فلاتر', part: 'قطع', battery: 'بطاريات', tire: 'إطارات', consumable: 'استهلاكي', cafe_supply: 'مستلزمات', other: 'أخرى' };
+
+export default async function (el, _, { setSub }) {
+  const cat = await api('/pos/catalog');
+  const all = [...cat.services.map((s) => ({ ...s, key: 's' + s.id })), ...cat.items.map((i) => ({ ...i, key: 'i' + i.id }))];
+  let filter = cat.depts.includes('cafe') ? 'cafe' : cat.depts[0] || '';
+  let search = '';
+  let cart = []; // {key, type, id, name, price, qty, stock, unit}
+  let discount = 0;
+  let last = null;
+
+  function render() {
+    const list = all.filter((p) => (!filter || p.dept === filter) && (!search || p.name.includes(search) || (p.barcode || '').includes(search) || (p.sku || '').toLowerCase().includes(search.toLowerCase())));
+    const subtotal = cart.reduce((a, l) => a + l.price * l.qty, 0);
+    const total = Math.max(0, subtotal - discount);
+    el.innerHTML = String(html`
+    <div class="pos">
+      <div class="col" style="gap:12px;min-width:0">
+        <div class="card pad row wrap" style="gap:8px">
+          <label class="search grow" style="width:auto;height:46px">${icon('barcode')}<input id="code" data-scan placeholder="امسح الباركود أو اكتب اسم الصنف…" autocomplete="off" value="${search}" style="font-size:15px"></label>
+          ${cameraScanSupported() ? html`<button class="btn lg" data-cam title="مسح بالكاميرا">${icon('camera')}</button>` : ''}
+        </div>
+        <div class="seg" style="align-self:flex-start">${[{ code: '', name: 'الكل' }, ...cat.depts.map(dept)].map((d) => html`<button data-f="${d.code}" class="${filter === d.code ? 'on' : ''}">${d.code ? icon(DEPT_ICON[d.code] || 'box', 'sm') : ''} ${d.name}</button>`)}</div>
+        <div class="pos-grid">${list.length ? list.map((p) => html`<button class="pos-tile" data-add="${p.key}" style="--dc:${dept(p.dept).color}" ${p.type === 'item' && p.qty <= 0 ? 'data-out' : ''}>
+          <span class="ic-box">${icon(p.type === 'service' ? 'coffee' : DEPT_ICON[p.dept] || 'box')}</span>
+          <b>${p.name}</b>
+          <span class="row" style="gap:6px;justify-content:space-between;width:100%"><span class="num b">${money(p.price, 3)}</span>${p.type === 'item' ? html`<span class="xs ${p.qty <= 0 ? 'c-bad' : 'muted'}">${p.qty <= 0 ? 'نفد' : qty(p.qty)}</span>` : html`<span class="xs muted">تحضير</span>`}</span>
+        </button>`) : html`<div class="card" style="grid-column:1/-1">${empty('لا توجد أصناف — أضفها من المخزون أو باستيراد Excel')}</div>`}</div>
+      </div>
+      <div class="card pos-cart">
+        <div class="card-h"><h3>${icon('receipt', 'sm')} الفاتورة</h3><span class="grow"></span>${cart.length ? html`<button class="btn xs ghost" data-clear>${icon('trash', 'sm')} تفريغ</button>` : ''}</div>
+        <div class="card-b cart-lines">${cart.length ? cart.map((l, i) => html`<div class="cart-line">
+          <div class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${l.name}</b><span class="xs muted num">${money(l.price, 3)} × ${qty(l.qty)}</span></div>
+          <div class="row" style="gap:4px"><button class="btn xs icon" data-dec="${i}">${icon('minus', 'sm')}</button><b class="num" style="min-width:22px;text-align:center">${qty(l.qty)}</b><button class="btn xs icon" data-inc="${i}">${icon('plus', 'sm')}</button></div>
+          <b class="num" style="width:64px;text-align:end">${money(l.price * l.qty, 3)}</b></div>`) : html`<div class="empty" style="padding:30px 10px">${icon('barcode')}<div>امسح باركود أو اضغط على صنف</div></div>`}</div>
+        <div class="card-b col" style="gap:6px;border-top:1px solid var(--line)">
+          <div class="row"><span class="grow muted">المجموع</span><span class="num">${money(subtotal, 3)}</span></div>
+          ${can('invoices.discount') ? html`<div class="row"><span class="grow muted">خصم</span><input class="input" id="disc" style="width:90px;height:32px;text-align:end" inputmode="decimal" value="${discount || ''}" placeholder="0" data-scan></div>` : ''}
+          <div class="row"><b class="grow" style="font-size:16px">الإجمالي</b><b class="num" style="font-size:28px">${money(total, 3)}</b><small class="muted">د.أ</small></div>
+          <div class="seg pay-seg">${['cash', 'card', 'cliq'].map((m) => html`<button data-pay="${m}">${icon(m === 'cash' ? 'cash' : m === 'card' ? 'wallet' : 'phone', 'sm')} ${PAY[m]}</button>`)}</div>
+          <div class="xs muted">${last ? html`آخر فاتورة: <b class="num">${last.number}</b> — ${money(last.total, 3)} د.أ <a href="javascript:void 0" data-reprint>طباعة</a>` : 'اختر طريقة الدفع لإصدار الفاتورة'}</div>
+        </div>
+      </div>
+    </div>`);
+    const c = $('#code', el);
+    if (document.activeElement === document.body || !document.activeElement || document.activeElement.id === 'code') { c.focus(); c.setSelectionRange(c.value.length, c.value.length); }
+  }
+
+  function add(p, n = 1) {
+    if (p.type === 'item' && p.qty <= 0) toast(`${p.name}: المخزون صفر — سيتم رفض البيع عند الإصدار`, 'err');
+    const ex = cart.find((l) => l.key === p.key);
+    if (ex) ex.qty += n; else cart.push({ key: p.key, type: p.type, id: p.id, name: p.name, price: p.price, qty: n });
+    render();
+  }
+  async function byCode(code) {
+    const c = String(code).trim();
+    if (!c) return;
+    const local = all.find((p) => p.barcode === c || (p.sku && p.sku.toLowerCase() === c.toLowerCase()));
+    if (local) { search = ''; add(local); return; }
+    try {
+      const it = await api('/barcode/' + encodeURIComponent(c));
+      search = '';
+      add({ ...it, key: 'i' + it.id, type: 'item' });
+    } catch {
+      toast(`الباركود ${c} غير معرّف في هذا الفرع`, 'err');
+      if (can('inventory.manage')) offerCreate(c);
+    }
+  }
+  function offerCreate(code) {
+    const m = modal({
+      title: 'صنف جديد بهذا الباركود',
+      body: html`<form class="form cols2" id="nf"><label class="field full"><span>الباركود</span><input class="input" name="barcode" value="${code}" dir="ltr" readonly></label>
+        <label class="field full"><span>اسم الصنف</span><input class="input" name="name" required></label>
+        <label class="field"><span>القسم</span><select class="input" name="dept">${cat.depts.map((d) => html`<option value="${d}" ${d === filter ? 'selected' : ''}>${dept(d).name}</option>`)}</select></label>
+        <label class="field"><span>الفئة</span><select class="input" name="category">${Object.entries(CAT_AR).map(([k, v]) => html`<option value="${k}">${v}</option>`)}</select></label>
+        ${can('costs.view') ? html`<label class="field"><span>التكلفة</span><input class="input" name="cost" inputmode="decimal"></label>` : ''}
+        <label class="field"><span>سعر البيع</span><input class="input" name="price" inputmode="decimal" required></label>
+        <label class="field"><span>الكمية الموجودة</span><input class="input" name="qty" inputmode="decimal"></label></form>`,
+      footer: html`<button class="btn primary" data-save>حفظ وإضافة للفاتورة</button><button class="btn ghost" data-close>إلغاء</button>`,
+    });
+    on(m.el, 'click', '[data-save]', async () => {
+      const f = Object.fromEntries([...m.el.querySelectorAll('[name]')].map((i) => [i.name, i.value]));
+      if (!f.name || !f.price) return toast('الاسم والسعر مطلوبان', 'err');
+      try {
+        const r = await api('/items', { method: 'POST', body: { ...f, unit: 'قطعة' } });
+        const it = await api('/barcode/' + encodeURIComponent(code));
+        all.push({ ...it, key: 'i' + r.id, type: 'item' });
+        m.close(); add({ ...it, key: 'i' + r.id, type: 'item' });
+      } catch (e) { errToast(e); }
+    });
+  }
+  async function pay(method) {
+    if (!cart.length) return toast('السلة فارغة', 'err');
+    try {
+      const inv = await api('/pos/sale', { method: 'POST', body: { payment_method: method, discount: discount || undefined, lines: cart.map((l) => (l.type === 'service' ? { service_id: l.id, qty: l.qty } : { item_id: l.id, qty: l.qty })) } });
+      last = inv;
+      for (const l of cart) { const p = all.find((x) => x.key === l.key); if (p && p.type === 'item') p.qty -= l.qty; }
+      cart = []; discount = 0;
+      toast(`تم — فاتورة ${inv.number} بقيمة ${money(inv.total, 3)} د.أ`);
+      render(); loadToday();
+      printReceipt(inv);
+    } catch (e) { errToast(e); }
+  }
+  async function loadToday() {
+    try { const t = await api('/pos/today'); setSub(`مبيعات نقطة البيع اليوم: ${t.count === 1 ? 'فاتورة واحدة' : t.count === 2 ? 'فاتورتان' : t.count <= 10 ? t.count + ' فواتير' : t.count + ' فاتورة'} · ${money(t.total)} د.أ — ${state.meta.branch?.name || ''}`); } catch {}
+  }
+
+  on(el, 'click', '[data-add]', (e, b) => add(all.find((p) => p.key === b.dataset.add)));
+  on(el, 'click', '[data-inc]', (e, b) => { cart[b.dataset.inc].qty++; render(); });
+  on(el, 'click', '[data-dec]', (e, b) => { const l = cart[b.dataset.dec]; l.qty--; if (l.qty <= 0) cart.splice(b.dataset.dec, 1); render(); });
+  on(el, 'click', '[data-clear]', () => { cart = []; discount = 0; render(); });
+  on(el, 'click', '[data-f]', (e, b) => { filter = b.dataset.f; render(); });
+  on(el, 'click', '[data-pay]', (e, b) => pay(b.dataset.pay));
+  on(el, 'click', '[data-reprint]', () => last && printReceipt(last));
+  on(el, 'click', '[data-cam]', async () => { const c = await cameraScan(); if (c) byCode(c); });
+  on(el, 'change', '#disc', (e) => { discount = Math.max(0, Number(e.target.value) || 0); render(); });
+  el.addEventListener('keydown', (e) => {
+    if (e.target.id !== 'code') return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const v = e.target.value.trim();
+      e.target.value = '';
+      if (/^[\d٠-٩A-Za-z-]{4,}$/.test(v) && !/[؀-ۿ]/.test(v.replace(/[٠-٩]/g, ''))) { search = ''; byCode(v.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))); }
+      else { const hit = all.filter((p) => p.name.includes(v)); if (hit.length === 1) { search = ''; add(hit[0]); } else { search = v; render(); } }
+    }
+  });
+  el.addEventListener('input', (e) => { if (e.target.id === 'code' && e.target.value.length > 1 && !/^\d+$/.test(e.target.value)) { search = e.target.value; const pos = e.target.selectionStart; render(); const c = $('#code', el); c.setSelectionRange(pos, pos); } else if (e.target.id === 'code' && !e.target.value) { search = ''; render(); } });
+  // global scanner capture (works even if the focus is elsewhere on the page)
+  const stop = listenScanner((code) => byCode(code));
+  const obs = new MutationObserver(() => { if (!document.body.contains(el)) { stop(); obs.disconnect(); } });
+  obs.observe(document.body, { childList: true, subtree: true });
+  render();
+  loadToday();
+}

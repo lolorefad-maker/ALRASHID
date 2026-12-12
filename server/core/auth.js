@@ -1,0 +1,220 @@
+// Authentication, sessions, roles & permissions, audit
+import crypto from 'node:crypto';
+import { one, run, all, nowLocal, parseJSON } from './db.js';
+import { HttpError, forbidden } from './http.js';
+
+// ---------- passwords ----------
+export function hashPassword(pw) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(String(pw), salt, 64, { N: 16384, r: 8, p: 1 });
+  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
+}
+export function verifyPassword(pw, stored) {
+  try {
+    const [, saltHex, hashHex] = stored.split('$');
+    const hash = crypto.scryptSync(String(pw), Buffer.from(saltHex, 'hex'), 64, { N: 16384, r: 8, p: 1 });
+    return crypto.timingSafeEqual(hash, Buffer.from(hashHex, 'hex'));
+  } catch { return false; }
+}
+export const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('base64url');
+
+// ---------- roles ----------
+export const PERMISSIONS = {
+  'dashboard.view': 'عرض لوحة القيادة',
+  'visits.manage': 'استقبال السيارات وأوامر العمل',
+  'invoices.create': 'إنشاء الفواتير وإضافة الخدمات',
+  'invoices.issue': 'إصدار الفاتورة وقبض المبلغ',
+  'invoices.discount': 'منح خصومات',
+  'invoices.void': 'إلغاء فاتورة صادرة',
+  'invoices.view_all': 'عرض كل الفواتير',
+  'customers.manage': 'إدارة العملاء والسيارات',
+  'costs.view': 'رؤية التكاليف والأرباح',
+  'inventory.view': 'عرض المخزون',
+  'inventory.manage': 'إدارة المخزون والأصناف والتسويات',
+  'purchases.manage': 'إنشاء طلبات الشراء والاستلام',
+  'purchases.approve': 'اعتماد طلبات الشراء',
+  'finance.view': 'عرض المحاسبة والتقارير المالية',
+  'finance.manage': 'المصاريف والدفعات وإغلاق الصندوق',
+  'hr.view': 'عرض الموظفين والحضور',
+  'hr.manage': 'إدارة الموظفين والحضور',
+  'payroll.manage': 'إدارة الرواتب',
+  'cameras.view': 'عرض الكاميرات والمطابقة',
+  'cameras.review': 'مراجعة فروقات الكاميرات',
+  'cameras.manage': 'إدارة أجهزة الكاميرات',
+  'ai.use': 'استخدام المكتب الذكي',
+  'ai.decide': 'اعتماد قرارات الذكاء الاصطناعي',
+  'reports.view': 'عرض التقارير',
+  'export.data': 'تصدير البيانات',
+  'audit.view': 'عرض سجل التدقيق',
+  'einvoice.manage': 'الفوترة الإلكترونية (جوفوترة)',
+  'settings.manage': 'إعدادات النظام',
+  'users.manage': 'إدارة المستخدمين والصلاحيات',
+  'apikeys.manage': 'مفاتيح API للذكاء الاصطناعي',
+  'backup.manage': 'النسخ الاحتياطي',
+  'branches.manage': 'إدارة الفروع ومقارنتها',
+  'accounting.manage': 'القيود المحاسبية والربط مع أنظمة المحاسبة',
+  'products.import': 'استيراد المنتجات وتعديل الأسعار بالجملة',
+};
+
+const ALL = Object.keys(PERMISSIONS);
+export const ROLES = {
+  owner: { name: 'صاحب المشروع', perms: ALL },
+  manager: { name: 'المدير العام', perms: ALL.filter((p) => !['backup.manage', 'apikeys.manage', 'branches.manage'].includes(p)) },
+  accountant: {
+    name: 'المحاسب',
+    perms: ['dashboard.view', 'invoices.view_all', 'invoices.create', 'invoices.issue', 'customers.manage', 'costs.view', 'inventory.view',
+      'purchases.manage', 'finance.view', 'finance.manage', 'hr.view', 'payroll.manage', 'cameras.view', 'cameras.review',
+      'ai.use', 'reports.view', 'export.data', 'audit.view', 'einvoice.manage', 'accounting.manage', 'products.import'],
+  },
+  dept_manager: {
+    name: 'مدير قسم',
+    perms: ['dashboard.view', 'visits.manage', 'invoices.create', 'invoices.issue', 'invoices.discount', 'invoices.view_all', 'customers.manage',
+      'costs.view', 'inventory.view', 'inventory.manage', 'purchases.manage', 'hr.view', 'hr.manage', 'cameras.view', 'ai.use', 'reports.view', 'products.import'],
+  },
+  cashier: {
+    name: 'كاشير / استقبال',
+    perms: ['visits.manage', 'invoices.create', 'invoices.issue', 'invoices.view_all', 'customers.manage', 'inventory.view'],
+  },
+  worker: { name: 'عامل / فني', perms: ['visits.manage', 'invoices.create', 'inventory.view'] },
+};
+
+export function userPerms(user) {
+  return new Set(ROLES[user.role]?.perms || []);
+}
+export function can(user, perm) {
+  return !!user && userPerms(user).has(perm);
+}
+/** departments a user may act on ([] = all) */
+export function userDepts(user) {
+  const d = parseJSON(user.depts, []);
+  return Array.isArray(d) ? d : [];
+}
+export function canDept(user, dept) {
+  const d = userDepts(user);
+  return d.length === 0 || d.includes(dept);
+}
+
+// ---------- branches (each branch is fully isolated; users see only their allowed branches) ----------
+export function userBranches(user) {
+  const b = parseJSON(user?.apiKey ? user.apiKey.branches : user?.branches, []);
+  return Array.isArray(b) ? b.map(Number) : [];
+}
+export function canBranch(user, id) {
+  const b = userBranches(user);
+  return b.length === 0 || b.includes(Number(id));
+}
+export function allowedBranches(user) {
+  return all('SELECT * FROM branches WHERE active = 1 ORDER BY sort, id').filter((b) => canBranch(user, b.id));
+}
+/** pick the working branch: X-Branch header / ?branch= / first allowed */
+export function resolveBranch(ctx) {
+  if (!ctx.user) return null;
+  const list = allowedBranches(ctx.user);
+  const want = Number(ctx.req.headers['x-branch'] || ctx.query.branch || 0);
+  const b = list.find((x) => x.id === want) || list[0];
+  if (!b) return null;
+  ctx.branchRow = b;
+  return b.id;
+}
+/** load a row by id and make sure it belongs to a branch the caller may access */
+export function ownRow(table, id, ctx, msg = 'غير موجود') {
+  const row = one(`SELECT * FROM ${table} WHERE id = ?`, [id]);
+  if (!row || !canBranch(ctx.user, row.branch_id)) throw new HttpError(404, msg);
+  return row;
+}
+
+// ---------- sessions ----------
+const SESSION_DAYS = 30;
+export function createSession(userId, req) {
+  const token = randomToken();
+  const exp = new Date(Date.now() + SESSION_DAYS * 864e5);
+  run('INSERT INTO sessions(token_hash,user_id,expires_at,ip,ua) VALUES(?,?,?,?,?)', [
+    sha256(token), userId, nowLocal(exp), clientIp(req), String(req.headers['user-agent'] || '').slice(0, 200),
+  ]);
+  run("DELETE FROM sessions WHERE expires_at < datetime('now','localtime')");
+  return { token, expires: exp };
+}
+export function destroySession(token) {
+  run('DELETE FROM sessions WHERE token_hash = ?', [sha256(token)]);
+}
+export function sessionUser(token) {
+  if (!token) return null;
+  const row = one(
+    `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.expires_at > datetime('now','localtime') AND u.active = 1`,
+    [sha256(token)]
+  );
+  return row || null;
+}
+export function apiKeyUser(key) {
+  if (!key || !key.startsWith('rk_')) return null;
+  const k = one('SELECT * FROM api_keys WHERE key_hash = ? AND revoked = 0', [sha256(key)]);
+  if (!k) return null;
+  run("UPDATE api_keys SET last_used_at = datetime('now','localtime') WHERE id = ?", [k.id]);
+  return { id: 0, username: 'api:' + k.prefix, name: 'API: ' + k.name, role: 'accountant', depts: '[]', branches: k.branches || '[]', apiKey: k, scopes: parseJSON(k.scopes, ['read']) };
+}
+
+export function clientIp(req) {
+  return String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+}
+
+export function parseCookies(req) {
+  const out = {};
+  String(req.headers.cookie || '').split(';').forEach((p) => {
+    const i = p.indexOf('=');
+    if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim());
+  });
+  return out;
+}
+
+// ---------- login rate limiting ----------
+const attempts = new Map();
+export function checkLoginRate(key) {
+  const now = Date.now();
+  const a = attempts.get(key) || { n: 0, until: 0, first: now };
+  if (a.until > now) throw new HttpError(429, `محاولات كثيرة. حاول بعد ${Math.ceil((a.until - now) / 60000)} دقيقة`);
+  return a;
+}
+export function loginFailed(key) {
+  const now = Date.now();
+  const a = attempts.get(key) || { n: 0, until: 0, first: now };
+  if (now - a.first > 15 * 60000) { a.n = 0; a.first = now; }
+  a.n++;
+  if (a.n >= 6) { a.until = now + 15 * 60000; a.n = 0; a.first = now; }
+  attempts.set(key, a);
+}
+export const loginOk = (key) => attempts.delete(key);
+
+// ---------- guards (used in route handler chains) ----------
+export const requireAuth = (ctx) => {
+  if (!ctx.user) throw new HttpError(401, 'يرجى تسجيل الدخول');
+};
+export const perm = (...perms) => (ctx) => {
+  requireAuth(ctx);
+  if (!perms.some((p) => can(ctx.user, p))) throw forbidden();
+};
+
+// ---------- audit ----------
+export function audit(ctx, action, entity, entityId, { summary, before, after, reason } = {}) {
+  const u = ctx?.user;
+  run(
+    'INSERT INTO audit_log(branch_id,user_id,user_name,action,entity,entity_id,summary,before,after,reason,ip) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    [ctx?.branch ?? null, u?.id ?? null, u?.name ?? 'النظام', action, entity, entityId == null ? null : String(entityId), summary ?? null,
+      before ? JSON.stringify(before) : null, after ? JSON.stringify(after) : null, reason ?? null, ctx?.ip ?? null]
+  );
+}
+
+export function publicUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id, username: u.username, name: u.name, role: u.role, roleName: ROLES[u.role]?.name || u.role,
+    depts: userDepts(u), branches: userBranches(u), employee_id: u.employee_id, perms: [...userPerms(u)], must_change_password: !!u.must_change_password,
+  };
+}
+
+export function listUsers() {
+  return all('SELECT id, username, name, role, depts, branches, employee_id, active, last_login_at, created_at FROM users ORDER BY id').map((u) => ({
+    ...u, depts: parseJSON(u.depts, []), branches: parseJSON(u.branches, []), roleName: ROLES[u.role]?.name,
+  }));
+}

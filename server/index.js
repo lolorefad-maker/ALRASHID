@@ -1,0 +1,131 @@
+// Al-Rashed OS — HTTP server entry
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { ROOT } from './core/db.js';
+import { Router, HttpError, readBody, send } from './core/http.js';
+import { sessionUser, apiKeyUser, parseCookies, clientIp, resolveBranch } from './core/auth.js';
+import { bootstrap } from './bootstrap.js';
+import { scheduleBackups } from './lib/backup.js';
+
+import authRoutes from './modules/auth.js';
+import coreRoutes from './modules/core.js';
+import customerRoutes from './modules/customers.js';
+import visitRoutes from './modules/visits.js';
+import invoiceRoutes from './modules/invoices.js';
+import inventoryRoutes from './modules/inventory.js';
+import financeRoutes from './modules/finance.js';
+import hrRoutes from './modules/hr.js';
+import cameraRoutes from './modules/cameras.js';
+import aiRoutes from './modules/ai.js';
+import einvoiceRoutes from './modules/einvoice.js';
+import adminRoutes from './modules/admin.js';
+import publicApiRoutes from './modules/publicapi.js';
+import dashboardRoutes from './modules/dashboard.js';
+import branchRoutes from './modules/branches.js';
+import productRoutes from './modules/products.js';
+import accountingRoutes from './modules/accounting.js';
+import posRoutes from './modules/pos.js';
+import linkedRoutes from './modules/linked.js';
+import builderRoutes from './modules/builder.js';
+import { resumeInstances } from './lib/builder.js';
+
+bootstrap();
+
+const router = new Router();
+[authRoutes, coreRoutes, customerRoutes, visitRoutes, invoiceRoutes, inventoryRoutes, financeRoutes, hrRoutes,
+  cameraRoutes, aiRoutes, einvoiceRoutes, adminRoutes, publicApiRoutes, dashboardRoutes, branchRoutes, productRoutes, accountingRoutes, posRoutes, linkedRoutes, builderRoutes].forEach((r) => r(router));
+
+const PUBLIC_DIR = path.join(ROOT, 'public');
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
+};
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Referrer-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+};
+
+function serveStatic(req, res, pathname) {
+  let rel = decodeURIComponent(pathname);
+  if (rel === '/' || !path.extname(rel)) rel = '/index.html'; // SPA fallback
+  const file = path.normalize(path.join(PUBLIC_DIR, rel));
+  if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, 'Forbidden');
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) return send(res, 404, 'Not found');
+    const ext = path.extname(file);
+    const isImg = ['.png', '.svg', '.ico', '.jpg', '.woff2'].includes(ext);
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      // revalidate code on every load so updates reach phones immediately
+      'Cache-Control': isImg ? 'public, max-age=86400' : 'no-cache',
+      'Last-Modified': st.mtime.toUTCString(),
+      ...SECURITY_HEADERS,
+    });
+    fs.createReadStream(file).pipe(res);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const pathname = url.pathname;
+  if (pathname === '/vendor/qrcode.js') {
+    res.writeHead(200, { 'Content-Type': MIME['.js'], 'Cache-Control': 'public, max-age=86400' });
+    return fs.createReadStream(path.join(ROOT, 'node_modules', 'qrcode-generator', 'qrcode.js')).pipe(res);
+  }
+  if (!pathname.startsWith('/api/')) return serveStatic(req, res, pathname);
+
+  const ctx = { req, res, url, query: Object.fromEntries(url.searchParams), ip: clientIp(req), params: {}, body: {} };
+  try {
+    const m = router.match(req.method, pathname);
+    if (!m) throw new HttpError(404, 'مسار غير معروف');
+    ctx.params = m.params;
+
+    // identify caller: session cookie, Bearer session token, or API key
+    const auth = String(req.headers.authorization || '');
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : null;
+    if (bearer?.startsWith('rk_')) ctx.user = apiKeyUser(bearer);
+    else ctx.user = sessionUser(bearer || parseCookies(req).rs_session);
+    ctx.branch = resolveBranch(ctx);
+
+    // CSRF guard for cookie-based state-changing requests
+    if (req.method !== 'GET' && !bearer && ctx.user) {
+      const origin = req.headers.origin;
+      if (origin && new URL(origin).host !== req.headers.host) throw new HttpError(403, 'طلب مرفوض (CSRF)');
+    }
+    // API keys are read-only unless granted write scope
+    if (ctx.user?.apiKey && req.method !== 'GET' && !ctx.user.scopes.includes('write')) {
+      throw new HttpError(403, 'مفتاح API للقراءة فقط');
+    }
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      const raw = await readBody(req);
+      ctx.rawBody = raw;
+      const ct = String(req.headers['content-type'] || '');
+      if (raw.length && ct.includes('application/json')) {
+        try { ctx.body = JSON.parse(raw.toString('utf8')); } catch { throw new HttpError(400, 'JSON غير صالح'); }
+      }
+    }
+
+    let result;
+    for (const h of m.handlers) {
+      result = await h(ctx);
+      if (res.headersSent) return;
+    }
+    send(res, 200, result === undefined ? { ok: true } : result, SECURITY_HEADERS);
+  } catch (e) {
+    const status = e.status || 500;
+    if (status >= 500) console.error('[error]', req.method, pathname, e);
+    send(res, status, { error: status >= 500 ? 'خطأ داخلي في الخادم' : e.message, details: e.details }, SECURITY_HEADERS);
+  }
+});
+
+const PORT = Number(process.env.PORT || 4100);
+server.listen(PORT, () => {
+  console.log(`\n  Al-Rashed OS  ▸  http://localhost:${PORT}\n`);
+  scheduleBackups();
+  resumeInstances().catch((e) => console.error('[builder]', e.message));
+});

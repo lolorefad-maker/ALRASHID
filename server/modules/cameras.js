@@ -1,0 +1,222 @@
+// Smart entrance cameras: device ingest (ANPR / counters), computer-vision snapshots, reconciliation with invoices, discrepancy review.
+// Every device belongs to one branch; its reads open job cards in that branch only.
+import fs from 'node:fs';
+import path from 'node:path';
+import { all, one, insert, update, run, nowLocal, today, getSetting, DATA_DIR, round3 } from '../core/db.js';
+import { bad, notFound, num, str, required, HttpError, send } from '../core/http.js';
+import { perm, audit, sha256, randomToken, ownRow } from '../core/auth.js';
+import { normalizePlate } from '../lib/util.js';
+import { cameraReconciliation } from '../lib/analytics.js';
+import { readPlateVision, llmAvailable } from '../lib/llm.js';
+import { openVisit } from './visits.js';
+import { stationRead, closeStaysForVisit, staysReport } from '../lib/stations.js';
+
+const SNAP_DIR = path.join(DATA_DIR, 'snapshots');
+fs.mkdirSync(SNAP_DIR, { recursive: true });
+const PLATE_RE = /^\d{1,2}-\d{4,5}$/;
+
+function saveSnapshot(id, dataUrl) {
+  const m = String(dataUrl || '').match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) return null;
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length > 2.5 * 1024 * 1024) return null;
+  fs.writeFileSync(path.join(SNAP_DIR, `${id}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`), buf);
+  return `/api/cameras/snapshot/${id}`;
+}
+
+export function ingestEvent(device, { plate, direction, at, confidence, image, image_url, engine, truth_plate, vehicle }) {
+  let p = plate ? normalizePlate(plate) : null;
+  if (p && !PLATE_RE.test(p)) p = null; // unreadable / malformed → counted as anonymous entry
+  const zone = device.zone && device.zone !== 'gate' ? device.zone : 'gate';
+  const dir = direction === 'out' ? 'out' : direction === 'in' ? 'in' : direction === 'both' ? 'both' : device?.direction || 'in';
+  const when = at ? String(at).replace('T', ' ').slice(0, 19) : nowLocal();
+  const branch = device.branch_id;
+  const id = insert('camera_events', {
+    branch_id: branch, device_id: device.id, at: when, plate: p, direction: dir, zone, confidence: confidence != null ? round3(num(confidence)) : null,
+    image_url: str(image_url, 500), review_status: 'auto', engine: str(engine, 40), truth_plate: truth_plate ? normalizePlate(truth_plate) : null,
+    vehicle: vehicle ? JSON.stringify(vehicle).slice(0, 300) : null,
+  });
+  if (image) { const url = saveSnapshot(id, image); if (url) run('UPDATE camera_events SET image_url = ? WHERE id = ?', [url, id]); }
+  run('UPDATE camera_devices SET last_seen_at = ? WHERE id = ?', [nowLocal(), device.id]);
+  if (zone !== 'gate') return { id, plate: p, zone, stay: stationRead(device, { plate: p, direction: dir, when, eventId: id }) }; // timing only
+  const cfg = getSetting('cameras');
+  const minConf = Number(cfg.min_confidence ?? 0.6);
+  let visit = null;
+  if (p && dir === 'in' && cfg.auto_open_visit && (confidence == null || num(confidence) >= minConf)) {
+    visit = openVisit({ plate: p, source: 'camera', camera_event_id: id, at: when }, { user: null, ip: 'camera', branch });
+    run('UPDATE camera_events SET visit_id = ? WHERE id = ?', [visit.visit_id, id]);
+  }
+  if (p && dir === 'out') {
+    const v = one(`SELECT id FROM visits WHERE branch_id = ? AND plate = ? AND exited_at IS NULL AND date(entered_at) = ? ORDER BY id DESC`, [branch, p, when.slice(0, 10)]);
+    if (v) { run('UPDATE visits SET exited_at = ? WHERE id = ?', [when, v.id]); closeStaysForVisit(v.id, p, branch, when); }
+  }
+  return { id, plate: p, visit };
+}
+
+/** ANPR accuracy measured on events where the true plate is known (simulator / manual corrections) */
+function accuracyStats(branch, days = 30) {
+  const rows = all(`SELECT engine, COALESCE(read_plate, plate) plate, truth_plate, confidence FROM camera_events WHERE branch_id = ? AND truth_plate IS NOT NULL AND at >= date('now','localtime', ?)`, [branch, `-${days} days`]);
+  const by = {};
+  for (const r of rows) {
+    const k = r.engine || 'unknown';
+    const s = (by[k] ||= { engine: k, total: 0, correct: 0, unread: 0, wrong: 0, confSum: 0 });
+    s.total++; s.confSum += r.confidence || 0;
+    if (!r.plate) s.unread++; else if (r.plate === r.truth_plate) s.correct++; else s.wrong++;
+  }
+  return Object.values(by).map((s) => ({ ...s, accuracy: s.total ? round3((s.correct / s.total) * 100) : null, avgConfidence: s.total ? round3(s.confSum / s.total) : null }));
+}
+
+/** gate cameras: in / out. A station camera (zone = department, e.g. wash) can also be 'both' — one camera over the bay */
+function zoneDir(b) {
+  const zone = b.zone && b.zone !== 'gate' ? String(b.zone) : 'gate';
+  if (zone !== 'gate' && !one('SELECT code FROM departments WHERE code = ?', [zone])) throw bad('قسم غير معروف');
+  const direction = b.direction === 'out' ? 'out' : b.direction === 'both' && zone !== 'gate' ? 'both' : 'in';
+  return { zone, direction };
+}
+
+export default (r) => {
+  // ---- device ingest (called by the camera / NVR / edge box) ----
+  r.post('/api/cameras/ingest', async (ctx) => {
+    const key = ctx.req.headers['x-device-key'] || ctx.query.key;
+    if (!key) throw new HttpError(401, 'X-Device-Key مطلوب');
+    const device = one('SELECT * FROM camera_devices WHERE key_hash = ? AND active = 1', [sha256(key)]);
+    if (!device) throw new HttpError(401, 'مفتاح جهاز غير صالح');
+    ctx.branch = device.branch_id;
+    const events = Array.isArray(ctx.body.events) ? ctx.body.events : [ctx.body];
+    const out = [];
+    for (const e of events.slice(0, 200)) {
+      // camera sent only a frame → read the plate server-side with vision
+      if (!e.plate && e.image && llmAvailable()) {
+        const m = String(e.image).match(/^data:(image\/\w+);base64,(.+)$/);
+        const v = m ? await readPlateVision(m[2], m[1]) : null;
+        if (v) Object.assign(e, { plate: v.plate, confidence: v.confidence, engine: v.engine, vehicle: v.vehicle });
+      }
+      out.push(ingestEvent(device, e));
+    }
+    return { results: out };
+  });
+
+  // logged-in edge (the browser camera station / simulator): local CV result + optional vision double-check
+  r.post('/api/cameras/detect', perm('cameras.manage'), async (ctx) => {
+    const b = ctx.body;
+    const device = one('SELECT * FROM camera_devices WHERE id = ? AND branch_id = ? AND active = 1', [b.device_id, ctx.branch]);
+    if (!device) throw bad('اختر كاميرا فعّالة في هذا الفرع');
+    let result = { plate: b.plate, confidence: b.confidence, engine: b.engine || 'edge-ocr', vehicle: b.vehicle };
+    let vision = null;
+    const lowConf = !b.plate || num(b.confidence) < Number(getSetting('cameras').verify_below ?? 0.85);
+    if ((b.verify === true || (b.verify !== false && lowConf)) && b.image && llmAvailable()) {
+      const m = String(b.image).match(/^data:(image\/\w+);base64,(.+)$/);
+      vision = m ? await readPlateVision(m[2], m[1]) : null;
+      if (vision?.plate && (!b.plate || vision.confidence > num(b.confidence))) result = { ...vision, engine: 'claude-vision' };
+    }
+    const ev = ingestEvent(device, { ...result, direction: b.direction || device.direction, image: b.image, truth_plate: b.truth_plate });
+    return { ...ev, read: result, edge: { plate: b.plate, confidence: b.confidence }, vision };
+  });
+
+  r.get('/api/cameras/snapshot/:id', perm('cameras.view'), (ctx) => {
+    ownRow('camera_events', ctx.params.id, ctx);
+    for (const ext of ['jpg', 'png', 'webp']) {
+      const f = path.join(SNAP_DIR, `${Number(ctx.params.id)}.${ext}`);
+      if (fs.existsSync(f)) return send(ctx.res, 200, fs.readFileSync(f), { 'Content-Type': `image/${ext === 'jpg' ? 'jpeg' : ext}`, 'Cache-Control': 'private, max-age=86400' });
+    }
+    throw notFound();
+  });
+
+  r.get('/api/cameras/accuracy', perm('cameras.view'), (ctx) => ({ engines: accuracyStats(ctx.branch, num(ctx.query.days, 30)), vision: llmAvailable() }));
+
+  r.get('/api/cameras/devices', perm('cameras.view'), (ctx) =>
+    all(`SELECT id, name, location, direction, COALESCE(zone, 'gate') zone, key_prefix, active, last_seen_at, created_at,
+           (SELECT COUNT(*) FROM camera_events e WHERE e.device_id = d.id AND date(e.at) = date('now','localtime')) today
+         FROM camera_devices d WHERE d.branch_id = ? ORDER BY id`, [ctx.branch]));
+
+  r.post('/api/cameras/devices', perm('cameras.manage'), (ctx) => {
+    required(ctx.body, ['name']);
+    const key = 'cam_' + randomToken(24);
+    const id = insert('camera_devices', {
+      branch_id: ctx.branch, name: str(ctx.body.name, 80), location: str(ctx.body.location, 120), ...zoneDir(ctx.body),
+      key_hash: sha256(key), key_prefix: key.slice(0, 8),
+    });
+    audit(ctx, 'create', 'camera_device', id, { summary: `إضافة كاميرا: ${ctx.body.name}` });
+    return { id, key }; // shown once
+  });
+  r.put('/api/cameras/devices/:id', perm('cameras.manage'), (ctx) => {
+    ownRow('camera_devices', ctx.params.id, ctx);
+    update('camera_devices', Number(ctx.params.id), {
+      name: ctx.body.name, location: ctx.body.location, ...(ctx.body.direction !== undefined || ctx.body.zone !== undefined ? zoneDir({ zone: ctx.body.zone ?? one('SELECT zone FROM camera_devices WHERE id = ?', [Number(ctx.params.id)])?.zone, direction: ctx.body.direction ?? one('SELECT direction FROM camera_devices WHERE id = ?', [Number(ctx.params.id)])?.direction }) : {}), active: ctx.body.active === undefined ? undefined : ctx.body.active ? 1 : 0,
+    });
+    audit(ctx, 'update', 'camera_device', ctx.params.id, { summary: 'تعديل كاميرا' });
+    return { ok: true };
+  });
+
+  // how long each car stayed in the wash (or another station) today — live for cars still inside
+  r.get('/api/cameras/stays', perm('cameras.view'), (ctx) => staysReport(ctx.branch, ctx.query.date || today(), ctx.query.dept || 'wash'));
+
+  r.get('/api/cameras/events', perm('cameras.view'), (ctx) => {
+    const date = ctx.query.date || today();
+    return all(
+      `SELECT e.*, d.name device_name, u.name reviewed_by_name FROM camera_events e LEFT JOIN camera_devices d ON d.id = e.device_id
+       LEFT JOIN users u ON u.id = e.reviewed_by WHERE e.branch_id = ? AND date(e.at) = ? ORDER BY e.at DESC LIMIT 2000`, [ctx.branch, date]
+    );
+  });
+
+  r.get('/api/cameras/reconcile', perm('cameras.view'), (ctx) => cameraReconciliation(ctx.query.date || today(), ctx.branch));
+
+  r.get('/api/cameras/history', perm('cameras.view'), (ctx) => {
+    const days = Math.min(60, num(ctx.query.days, 14));
+    const out = [];
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(); d.setDate(d.getDate() - i);
+      const rec = cameraReconciliation(today(d), ctx.branch);
+      out.push({ date: today(d), cameraEntries: rec.cameraEntries, invoices: rec.invoices, gap: rec.gap, pending: rec.pending, violations: rec.violations });
+    }
+    return out;
+  });
+
+  // review a discrepancy — never auto-treated as violation; a wrong plate read can be corrected (feeds accuracy stats)
+  r.post('/api/cameras/events/:id/review', perm('cameras.review'), (ctx) => {
+    const e = ownRow('camera_events', ctx.params.id, ctx);
+    const status = ctx.body.status;
+    if (!['explained', 'violation', 'auto'].includes(status)) throw bad('حالة غير معروفة');
+    const reason = str(ctx.body.reason, 500);
+    if (status !== 'auto' && !reason) throw bad('اكتب التوضيح / سبب القرار');
+    run('UPDATE camera_events SET review_status = ?, review_reason = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?', [status, reason, ctx.user.id, nowLocal(), e.id]);
+    audit(ctx, 'review', 'camera_event', e.id, {
+      summary: `مراجعة فرق كاميرا ${e.plate || ''} ${e.at}: ${status === 'violation' ? 'مخالفة' : status === 'explained' ? 'مبرر' : 'إعادة فتح'}`, reason,
+    });
+    return { ok: true };
+  });
+  r.post('/api/cameras/events/:id/correct', perm('cameras.review'), (ctx) => {
+    const e = ownRow('camera_events', ctx.params.id, ctx);
+    const p = normalizePlate(ctx.body.plate);
+    if (!PLATE_RE.test(p)) throw bad('رقم لوحة غير صالح');
+    // keep what the camera originally read (accuracy statistics), then use the corrected plate for matching
+    run('UPDATE camera_events SET read_plate = COALESCE(read_plate, ?), truth_plate = ?, plate = ? WHERE id = ?', [e.plate, p, p, e.id]);
+    // the misread opened a job card for a car that never came: cancel it (only if nothing was billed) and attach the right car
+    let visitFix = null;
+    if (e.visit_id && e.plate !== p) {
+      const v = one('SELECT * FROM visits WHERE id = ?', [e.visit_id]);
+      const billed = one(`SELECT id FROM invoices WHERE visit_id = ? AND status = 'issued'`, [e.visit_id]);
+      const lines = v ? one('SELECT COUNT(*) n FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id WHERE i.visit_id = ?', [v.id]).n : 0;
+      if (v && v.status === 'open' && !billed && !lines && v.source === 'camera') {
+        run(`UPDATE visits SET status = 'cancelled' WHERE id = ?`, [v.id]);
+        run(`DELETE FROM invoices WHERE visit_id = ? AND status = 'draft' AND id NOT IN (SELECT invoice_id FROM invoice_lines) AND id NOT IN (SELECT invoice_id FROM payments WHERE invoice_id IS NOT NULL)`, [v.id]);
+        const real = one(`SELECT id FROM visits WHERE branch_id = ? AND plate = ? AND date(entered_at) = ? AND status != 'cancelled'`, [e.branch_id, p, e.at.slice(0, 10)]);
+        const nv = real ? { visit_id: real.id } : openVisit({ plate: p, source: 'camera', camera_event_id: e.id, at: e.at }, { user: ctx.user, ip: ctx.ip, branch: e.branch_id });
+        run('UPDATE camera_events SET visit_id = ? WHERE id = ?', [nv.visit_id, e.id]);
+        visitFix = { cancelled: v.id, visit_id: nv.visit_id };
+      }
+    }
+    audit(ctx, 'update', 'camera_event', e.id, { summary: `تصحيح قراءة لوحة ${e.plate || '(غير مقروءة)'} ← ${p}${visitFix ? ' (أُلغي أمر العمل الخاطئ)' : ''}`, before: { plate: e.plate }, after: { plate: p } });
+    return { ok: true, visit: visitFix };
+  });
+
+  // quick manual test without image
+  r.post('/api/cameras/simulate', perm('cameras.manage'), (ctx) => {
+    const device = ctx.body.device_id ? one('SELECT * FROM camera_devices WHERE id = ? AND active = 1 AND branch_id = ?', [ctx.body.device_id, ctx.branch]) : one(`SELECT * FROM camera_devices WHERE active = 1 AND branch_id = ? AND COALESCE(zone, 'gate') = 'gate' ORDER BY id LIMIT 1`, [ctx.branch]);
+    if (!device) throw bad('لا توجد كاميرا في هذا الفرع');
+    const at = ctx.body.at && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(ctx.body.at) && ctx.body.at.slice(0, 10) === today() && ctx.body.at.replace('T', ' ') <= nowLocal() ? ctx.body.at : undefined; // a test may replay earlier today, never the future
+    const res = ingestEvent(device, { plate: ctx.body.plate, direction: ctx.body.direction || undefined, at, confidence: 0.97, engine: 'manual' });
+    audit(ctx, 'simulate', 'camera_event', res.id, { summary: `محاكاة قراءة كاميرا ${ctx.body.plate || '(بدون لوحة)'}` });
+    return res;
+  });
+};

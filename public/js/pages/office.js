@@ -1,0 +1,109 @@
+// The virtual AI office (Al-Rashed AI Group)
+import { api, html, raw, icon, $, $$, on, can, toast, errToast, fdate, dayName, empty, esc, today, addDays, state } from '../lib.js';
+
+const LV = { alert: 'var(--bad)', warn: 'var(--warn)', info: 'var(--info)', good: 'var(--good)' };
+
+export default async function (el, _, { setSub }) {
+  let sel = 'issa';
+  let date = today();
+  let data;
+  async function load() {
+    data = await api('/ai/office?date=' + date);
+    setSub(`${dayName(date)} ${fdate(date)} — 9 موظفين افتراضيين يعملون من بياناتك الحقيقية`);
+    render();
+  }
+  function render() {
+    const { agents, reports, timeline, decisions } = data;
+    const a = agents.find((x) => x.id === sel);
+    const r = reports[sel];
+    const issues = (id) => reports[id].findings.filter((f) => f.level === 'alert' || f.level === 'warn').length;
+    el.innerHTML = String(html`
+    <div class="row wrap mb"><div class="seg">${[0, -1, -2].map((d) => html`<button data-date="${addDays(today(), d)}" class="${date === addDays(today(), d) ? 'on' : ''}">${d === 0 ? 'اليوم' : d === -1 ? 'أمس' : 'قبل يومين'}</button>`)}</div><span class="grow"></span>
+      <span class="badge gold">${icon('spark', 'sm')} ${data.llm ? 'Claude متصل — يمكنك سؤال المدير الذكي' : 'التحليل يعمل من البيانات · أضف مفتاح Claude للمحادثة'}</span></div>
+    <div class="grid g3">
+      <div class="span2 col" style="gap:16px">
+        <div class="card pad">
+          <div class="row mb"><h3 style="margin:0;font-size:15px" class="grow">AL-RASHED AI GROUP</h3><span class="badge">اضغط على أي موظف لترى تقريره</span></div>
+          <div class="office">${agents.map((x) => html`<div class="desk ${x.id === sel ? 'on' : ''}" data-agent="${x.id}" style="--pc:${x.color}">
+            <span class="status"></span>${issues(x.id) ? html`<span class="bubble">${issues(x.id)}</span>` : ''}
+            <div class="table"><span class="screen"></span><span class="paper"></span></div><div class="person"></div>
+            <div class="tag"><b>${x.name}</b><small>${x.role}</small></div></div>`)}</div>
+        </div>
+        <div class="card">
+          <div class="card-h"><span class="ic-box" style="background:${a.color}22;color:${a.color}">${icon(a.icon === 'calc' ? 'calc' : a.icon, 'sm')}</span><div><h3>${a.name} — ${a.title}</h3><div class="sub">${a.duty}</div></div><span class="grow"></span><span class="badge">${r.summary}</span></div>
+          <div class="card-b">
+            ${r.findings.map((f) => html`<div class="finding"><span class="dot" style="background:${LV[f.level]}"></span><div class="grow">${f.text}
+              ${f.action === 'purchase' && can('purchases.manage') ? html`<div class="mt-s"><a class="btn xs" href="#/inventory?tab=forecast">${icon('cart', 'sm')} مراجعة الطلب المقترح</a></div>` : ''}
+              ${f.action === 'lapsed' ? html`<div class="mt-s"><a class="btn xs" href="#/customers">${icon('users', 'sm')} قائمة العملاء</a></div>` : ''}</div></div>`)}
+            ${sel === 'youssef' && r.forecast?.hours ? html`<div class="mt"><div class="xs muted mb">متوسط عدد السيارات المتوقع لكل ساعة اليوم</div>${hourBars(r.forecast)}</div>` : ''}
+            ${sel === 'sara' || sel === 'layan' ? designs(reports.sara.designs) : ''}
+            ${sel === 'issa' ? html`<div class="mt">${chatBox()}</div>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="col" style="gap:16px">
+        <div class="card"><div class="card-h"><h3>القرارات المقترحة</h3><span class="grow"></span><span class="badge">${decisions.filter((d) => d.status === 'proposed').length} بانتظارك</span></div>
+          <div class="card-b col" style="gap:10px">${decisions.length ? decisions.map((d) => html`<div class="alert ${d.status === 'proposed' ? 'alert-info' : d.status === 'approved' ? 'alert-good' : ''}" style="flex-direction:column;gap:6px">
+            <div class="row" style="width:100%"><b class="grow small">${d.title}</b><span class="badge">${agents.find((x) => x.id === d.agent)?.name || ''}</span></div>
+            <div class="xs muted">${d.detail}</div>
+            ${d.status === 'proposed' && can('ai.decide') ? html`<div class="row"><button class="btn xs good" data-dec="approve" data-id="${d.id}">${icon('check', 'sm')} اعتماد</button><button class="btn xs ghost" data-dec="reject" data-id="${d.id}">رفض</button></div>`
+              : html`<span class="badge ${d.status === 'approved' ? 'good' : d.status === 'rejected' ? '' : 'info'}">${{ approved: 'معتمد', rejected: 'مرفوض', done: 'منجز', proposed: 'مقترح' }[d.status]}</span>`}
+          </div>`) : empty('لا توجد قرارات اليوم')}</div></div>
+        <div class="card"><div class="card-h"><h3>محاكاة يوم العمل</h3></div><div class="card-b"><div class="timeline">${timeline.map((t, i) => html`<div class="tl-item" data-n="${i + 1}">
+          <div class="row"><b class="num">${t.time}</b><span class="muted small">— ${t.title}</span></div><div class="small mt-s">${t.text || '—'}</div></div>`)}</div></div></div>
+        <div class="card pad"><h3 style="margin:0 0 10px;font-size:15px">الهيكل التنظيمي</h3>
+          <div class="col small" style="gap:8px;text-align:center">
+            <div class="card pad" style="padding:10px;border-color:var(--gold)"><b>أنت — صاحب المشروع</b><div class="xs muted">الاستراتيجية والقرارات والميزانية</div></div>
+            <div class="grid g2" style="gap:8px"><div class="card pad" style="padding:10px"><b>عيسى</b><div class="xs muted">المدير الذكي: التحليل والرقابة</div></div><div class="card pad" style="padding:10px"><b>مدير التكنولوجيا</b><div class="xs muted">التطوير والربط</div></div></div>
+            <div class="grid g3" style="gap:6px">${agents.filter((x) => x.id !== 'issa').map((x) => html`<div class="card" style="padding:6px;font-size:11.5px"><span class="dot" style="background:${x.color}"></span> ${x.role}</div>`)}</div>
+          </div></div>
+      </div>
+    </div>`);
+    if (sel === 'issa') loadChat();
+  }
+  const hourBars = (fc) => {
+    const max = Math.max(1, ...fc.hours.map((h) => h.avg));
+    return raw(`<div class="row" style="align-items:flex-end;gap:3px;height:90px">${fc.hours.map((h) => `<div title="${h.h}:00 — ${h.avg}" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px"><div style="width:100%;height:${(h.avg / max) * 70}px;border-radius:4px;background:${h.h >= fc.peak.from && h.h < fc.peak.to ? 'var(--warn)' : 'var(--c-wash)'}"></div><span class="xs muted">${h.h}</span></div>`).join('')}</div>`);
+  };
+  const designs = (list) => (list?.length ? html`<div class="hr"></div><b class="small">تصاميم جاهزة للنشر (سارة)</b><div class="grid g2 mt-s">${list.map((d) => html`<div class="col" style="gap:8px">
+      <div class="poster">${raw(d.svg)}</div>
+      <div class="xs muted" style="white-space:pre-wrap">${d.caption || ''}</div>
+      <div class="row"><a class="btn xs" href="/api/ai/design/${d.dept}?branch=${state.meta.branch?.id || ''}" download>${icon('download', 'sm')} تنزيل التصميم</a><button class="btn xs ghost" data-copy="${d.caption || ''}">${icon('file', 'sm')} نسخ النص</button></div></div>`)}</div>` : '');
+  const chatBox = () => html`<div class="hr"></div><b class="small">اسأل عيسى (المدير الذكي)</b>
+    <div class="chat mt-s" id="chat"></div>
+    ${data.llm ? html`<form class="row mt-s" id="askf"><input class="input" id="askq" placeholder="مثال: ليش أرباح البناشر قليلة هالشهر؟ شو أعمل؟" autocomplete="off"><button class="btn primary">${icon('send', 'sm')}</button></form>
+      <div class="row wrap mt-s" style="gap:6px">${['لخص لي أداء اليوم بثلاث نقاط', 'أي قسم يحتاج تدخل مني؟', 'كيف أزيد الربح الأسبوع القادم؟'].map((s) => html`<button class="btn xs" data-suggest="${s}">${s}</button>`)}</div>`
+      : html`<div class="alert alert-info mt-s"><span class="ic-box">${icon('key', 'sm')}</span><div class="small">للمحادثة الحرة مع المدير الذكي أضف مفتاح Claude API من <a href="#/settings?tab=ai"><b>الإعدادات ← الذكاء الاصطناعي</b></a>. كل التقارير أعلاه تعمل بدون مفتاح.</div></div>`}`;
+  async function loadChat() {
+    const box = $('#chat', el);
+    if (!box) return;
+    try {
+      const msgs = await api('/ai/chat');
+      box.innerHTML = String(html`${msgs.map((m) => html`<div class="msg ${m.role}">${m.content}</div>`)}`);
+      box.scrollTop = box.scrollHeight;
+    } catch {}
+  }
+  async function ask(q) {
+    const box = $('#chat', el);
+    box.insertAdjacentHTML('beforeend', String(html`<div class="msg user">${q}</div><div class="msg assistant" id="typing"><span class="spin" style="width:16px;height:16px;display:inline-block;border-width:2px"></span> عيسى يحلل البيانات…</div>`));
+    box.scrollTop = box.scrollHeight;
+    try {
+      const r = await api('/ai/ask', { method: 'POST', body: { question: q } });
+      $('#typing', el).outerHTML = String(html`<div class="msg assistant">${r.answer}</div>`);
+    } catch (e) { $('#typing', el)?.remove(); errToast(e); }
+    box.scrollTop = box.scrollHeight;
+  }
+  on(el, 'click', '[data-agent]', (e, d) => { sel = d.dataset.agent; render(); });
+  on(el, 'click', '[data-date]', (e, b) => { date = b.dataset.date; load(); });
+  on(el, 'click', '[data-copy]', async (e, b) => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('تم نسخ النص'); } catch { toast('تعذر النسخ', 'err'); } });
+  on(el, 'click', '[data-suggest]', (e, b) => ask(b.dataset.suggest));
+  el.addEventListener('submit', (e) => { if (e.target.id === 'askf') { e.preventDefault(); const q = $('#askq', el).value.trim(); if (q) { $('#askq', el).value = ''; ask(q); } } });
+  on(el, 'click', '[data-dec]', async (e, b) => {
+    try {
+      const r = await api(`/ai/decisions/${b.dataset.id}/${b.dataset.dec}`, { method: 'POST', body: {} });
+      toast(r.purchaseId ? 'تم الاعتماد وإنشاء طلب الشراء' : 'تم');
+      load();
+    } catch (err) { errToast(err); }
+  });
+  await load();
+}
