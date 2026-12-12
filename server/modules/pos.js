@@ -55,7 +55,7 @@ export default (r) => {
     const inList = depts.map((d) => `'${d}'`).join(',') || "''";
     const items = all(`SELECT id, sku, barcode, name, dept, category, unit, price, qty, attrs, image FROM items WHERE branch_id = ? AND active = 1 AND price > 0 AND dept IN (${inList}) ORDER BY dept, category, name`, [ctx.branch])
       .map((i) => withImageUrl({ ...i, attrs: parseJSON(i.attrs, {}), type: 'item' }, 'item'));
-    const services = all(`SELECT id, dept, name, price, size_class, image FROM services WHERE branch_id = ? AND active = 1 AND dept = 'cafe' ORDER BY name`, [ctx.branch]).map((s) => withImageUrl({ ...s, type: 'service' }, 'service'));
+    const services = all(`SELECT id, dept, name, price, size_class, est_minutes, image FROM services WHERE branch_id = ? AND active = 1 AND price > 0 AND dept IN (${inList}) ORDER BY dept, name`, [ctx.branch]).map((s) => withImageUrl({ ...s, type: 'service' }, 'service'));
     return { depts, items, services };
   });
 

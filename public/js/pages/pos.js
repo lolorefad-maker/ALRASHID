@@ -1,5 +1,5 @@
 // Point of sale / cashier: cafeteria + counter sales. Barcode scanner (USB/Bluetooth), phone camera scan, or tap a product.
-import { api, html, icon, $, $$, on, money, qty, deptChip, dept, state, can, toast, errToast, modal, PAY, listenScanner, cameraScan, cameraScanSupported, DEPT_ICON, ftime, empty, esc, isMeasured, askQty, picImg } from '../lib.js';
+import { api, html, icon, $, $$, on, money, qty, deptChip, dept, state, can, toast, errToast, modal, PAY, listenScanner, cameraScan, cameraScanSupported, DEPT_ICON, ftime, empty, esc, isMeasured, askQty, picImg, carPic } from '../lib.js';
 import { printReceipt } from './jobcard.js';
 
 const CAT_AR = { grease: 'شحوم', weights: 'رصاص ترصيص', drink: 'مشروبات', hot_drink: 'ساخن', snack: 'سناكات', food: 'مأكولات', accessory: 'إكسسوارات', oil: 'زيوت', filter: 'فلاتر', part: 'قطع', battery: 'بطاريات', tire: 'إطارات', consumable: 'استهلاكي', cafe_supply: 'مستلزمات', other: 'أخرى' };
@@ -10,11 +10,18 @@ export default async function (el, _, { setSub }) {
   let filter = cat.depts.includes('cafe') ? 'cafe' : cat.depts[0] || '';
   let search = '';
   let cart = []; // {key, type, id, name, price, qty, stock, unit}
+  let size = 'sedan'; // car size for services priced by size (wash)
+  const SIZES = state.meta.sizeClasses || {};
+  // main wash types first: outside → inside only → both → VIP, then extras, then products
+  const ORDER = [/غسيل خارجي/, /داخلي فقط/, /داخلي وخارجي/, /VIP/];
+  const rank = (p) => (p.type === 'service' ? (ORDER.findIndex((re) => re.test(p.name)) + 1 || 5) : 9);
   let discount = 0;
   let last = null;
 
   function render() {
-    const list = all.filter((p) => (!filter || p.dept === filter) && (!search || p.name.includes(search) || (p.barcode || '').includes(search) || (p.sku || '').toLowerCase().includes(search.toLowerCase())));
+    const list = all.filter((p) => (!filter || p.dept === filter) && (!p.size_class || p.size_class === size) && (!search || p.name.includes(search) || (p.barcode || '').includes(search) || (p.sku || '').toLowerCase().includes(search.toLowerCase())))
+      .sort((a, b) => (a.dept === b.dept ? rank(a) - rank(b) : 0));
+    const sized = all.some((p) => p.size_class && (!filter || p.dept === filter));
     const subtotal = cart.reduce((a, l) => a + l.price * l.qty, 0);
     const total = Math.max(0, subtotal - discount);
     el.innerHTML = String(html`
@@ -25,10 +32,11 @@ export default async function (el, _, { setSub }) {
           ${cameraScanSupported() ? html`<button class="btn lg" data-cam title="مسح بالكاميرا">${icon('camera')}</button>` : ''}
         </div>
         <div class="seg" style="align-self:flex-start">${[{ code: '', name: 'الكل' }, ...cat.depts.map(dept)].map((d) => html`<button data-f="${d.code}" class="${filter === d.code ? 'on' : ''}">${d.code ? icon(DEPT_ICON[d.code] || 'box', 'sm') : ''} ${d.name}</button>`)}</div>
+        ${sized ? html`<div class="card pad"><b class="small">حجم السيارة</b><div class="size-pics mt-s">${Object.entries(SIZES).map(([k, v]) => html`<button type="button" data-size="${k}" class="${k === size ? 'on' : ''}"><img src="${carPic(k)}" alt="">${v}</button>`)}</div></div>` : ''}
         <div class="pos-grid">${list.length ? list.map((p) => html`<button class="pos-tile" data-add="${p.key}" style="--dc:${dept(p.dept).color}" ${p.type === 'item' && p.qty <= 0 ? 'data-out' : ''}>
           ${picImg(p, 84)}
           <b>${p.name}</b>
-          <span class="row" style="gap:6px;justify-content:space-between;width:100%"><span class="num b">${money(p.price, 3)}${p.type === 'item' && isMeasured(p.unit) ? html`<small class="muted"> / ${p.unit}</small>` : ''}</span>${p.type === 'item' ? html`<span class="xs ${p.qty <= 0 ? 'c-bad' : 'muted'}">${p.qty <= 0 ? 'نفد' : qty(p.qty)}</span>` : html`<span class="xs muted">تحضير</span>`}</span>
+          <span class="row" style="gap:6px;justify-content:space-between;width:100%"><span class="num b">${money(p.price, 3)}${p.type === 'item' && isMeasured(p.unit) ? html`<small class="muted"> / ${p.unit}</small>` : ''}</span>${p.type === 'item' ? html`<span class="xs ${p.qty <= 0 ? 'c-bad' : 'muted'}">${p.qty <= 0 ? 'نفد' : qty(p.qty)}</span>` : html`<span class="xs muted">${p.dept === 'cafe' ? 'تحضير' : p.est_minutes ? p.est_minutes + ' دقيقة' : 'خدمة'}</span>`}</span>
         </button>`) : html`<div class="card" style="grid-column:1/-1">${empty('لا توجد أصناف — أضفها من المخزون أو باستيراد Excel')}</div>`}</div>
       </div>
       <div class="card pos-cart">
@@ -57,7 +65,7 @@ export default async function (el, _, { setSub }) {
     if (n == null) { n = measured ? await askQty({ name: p.name, unit: p.unit, price: p.price }) : 1; if (!n) return; }
     if (p.type === 'item' && p.qty <= 0) toast(`${p.name}: المخزون صفر — سيتم رفض البيع عند الإصدار`, 'err');
     const ex = cart.find((l) => l.key === p.key);
-    if (ex) ex.qty = Math.round((ex.qty + n) * 1000) / 1000; else cart.push({ key: p.key, type: p.type, id: p.id, name: p.name, price: p.price, qty: n, unit: p.unit, measured });
+    if (ex) ex.qty = Math.round((ex.qty + n) * 1000) / 1000; else cart.push({ key: p.key, type: p.type, id: p.id, name: p.size_class ? `${p.name} — ${SIZES[p.size_class] || p.size_class}` : p.name, price: p.price, qty: n, unit: p.unit, measured });
     render();
   }
   async function byCode(code) {
@@ -130,6 +138,7 @@ export default async function (el, _, { setSub }) {
   on(el, 'click', '[data-edit]', async (e, b) => { const l = cart[b.dataset.edit]; const n = await askQty({ name: l.name, unit: l.unit, price: l.price, initial: l.qty }); if (n) { l.qty = n; render(); } });
   on(el, 'click', '[data-clear]', () => { cart = []; discount = 0; render(); });
   on(el, 'click', '[data-f]', (e, b) => { filter = b.dataset.f; render(); });
+  on(el, 'click', '[data-size]', (e, b) => { size = b.dataset.size; render(); });
   on(el, 'click', '[data-pay]', (e, b) => pay(b.dataset.pay));
   on(el, 'click', '[data-reprint]', () => last && printReceipt(last));
   on(el, 'click', '[data-cam]', async () => { const c = await cameraScan(); if (c) byCode(c); });
