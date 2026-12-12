@@ -304,6 +304,9 @@ ok(!missing.length, 'the app shell and every page are stored on the device for o
 
 // ------------------------------------------------------------------------------------------------
 console.log('10) off-site backups');
+const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(BASE); // the temp folder and fake S3 live on this machine
+if (!LOCAL) console.log('   (skipped: needs the server on this machine)');
+else {
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rs-offsite-'));
 const KEY = 'test-only-' + rnd(8);
 const got = [];
@@ -341,6 +344,7 @@ ok(h.last?.ok === false && h.last_ok_at, 'last failure recorded, last good copy 
 s3.close();
 await admin('/settings/backup', { value: { offsite_folder: '', encrypt_key: '', s3_endpoint: '', s3_bucket: '', s3_access_key: '', s3_secret_key: '' } }, 'PUT');
 fs.rmSync(dir, { recursive: true, force: true });
+}
 
 // ------------------------------------------------------------------------------------------------
 console.log('11) JoFotara go-live check + health');
