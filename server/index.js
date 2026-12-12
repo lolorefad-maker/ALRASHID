@@ -40,7 +40,7 @@ bootstrap();
 
 const router = new Router();
 [authRoutes, coreRoutes, customerRoutes, visitRoutes, invoiceRoutes, inventoryRoutes, financeRoutes, hrRoutes,
-  cameraRoutes, aiRoutes, einvoiceRoutes, adminRoutes, publicApiRoutes, dashboardRoutes, branchRoutes, productRoutes, accountingRoutes, posRoutes, linkedRoutes, builderRoutes, messageRoutes, appointmentRoutes, loyaltyRoutes, displayRoutes, offlineRoutes].forEach((r) => r(router));
+  cameraRoutes, aiRoutes, einvoiceRoutes, adminRoutes, publicApiRoutes, dashboardRoutes, branchRoutes, productRoutes, accountingRoutes, posRoutes, linkedRoutes, process.env.DISABLE_BUILDER === '1' ? () => {} : builderRoutes, messageRoutes, appointmentRoutes, loyaltyRoutes, displayRoutes, offlineRoutes].forEach((r) => r(router));
 
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const MIME = {
@@ -140,5 +140,5 @@ server.listen(PORT, () => {
   console.log(`\n  Al-Rashed OS  ▸  http://localhost:${PORT}\n`);
   scheduleBackups();
   startScheduler();
-  resumeInstances().catch((e) => console.error('[builder]', e.message));
+  if (process.env.DISABLE_BUILDER !== '1') resumeInstances().catch((e) => console.error('[builder]', e.message));
 });

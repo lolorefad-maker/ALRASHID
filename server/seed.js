@@ -141,7 +141,8 @@ const EMP = [
   ['منى خليل', 'admin', 'كاشير / استقبال', 420], ['أسامة البدور', 'admin', 'محاسب', 650], ['م. سامي الراشد', 'admin', 'المدير العام', 1100],
 ];
 
-const START = addDays(today(), -60);
+const DEMO_DAYS = Math.min(61, Math.max(14, Number(process.env.DEMO_DAYS) || 61)); // fewer days = faster seed (free hosting)
+const START = addDays(today(), -(DEMO_DAYS - 1));
 const tsAt = (date, h, m) => `${date} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(int(0, 59)).padStart(2, '0')}`;
 const addMin = (ts, mins) => {
   const d = new Date(ts.replace(' ', 'T'));
@@ -207,7 +208,7 @@ tx(() => {
   const now = new Date();
   const nowH = now.getHours();
   let invoiceSeq = 1;
-  const DAYS = 61;
+  const DAYS = DEMO_DAYS;
   for (let d = 0; d < DAYS; d++) {
     const date = addDays(START, d);
     const isToday = date === today();

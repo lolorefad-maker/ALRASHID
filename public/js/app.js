@@ -5,7 +5,7 @@ const NAV = [
   { group: 'التشغيل' },
   { path: '/branches', label: 'كل الفروع', icon: 'building', perm: 'dashboard.view', only: () => state.meta?.branches?.length > 1 },
   { path: '/linked', label: 'المجموعة والأنظمة المرتبطة', icon: 'hub', perm: 'reports.view' },
-  { path: '/builder', label: 'وكيل بناء الأنظمة', icon: 'sparkle', perm: 'settings.manage' },
+  { path: '/builder', label: 'وكيل بناء الأنظمة', icon: 'sparkle', perm: 'settings.manage', only: () => state.meta?.features?.builder !== false },
   { path: '/', label: 'لوحة القيادة', icon: 'home', perm: 'dashboard.view' },
   { path: '/reception', label: 'الاستقبال والسيارات', icon: 'car', perm: 'visits.manage', badge: 'open' },
   { path: '/pos', label: 'نقطة البيع — الكاشير', icon: 'pos', perm: 'invoices.issue' },
@@ -286,9 +286,11 @@ function loginView() {
         <button class="btn primary lg block">دخول</button>
         <div class="small muted" id="lerr"></div>
         <a href="#/forgot" class="small" style="text-align:center">نسيت كلمة المرور؟</a>
+        <div class="alert alert-warn small" id="demo-note" hidden>نسخة تجريبية للعرض — البيانات وهمية وترجع لوضعها الأصلي تلقائياً.</div>
       </form>
     </div>
   </div>`);
+  fetch('/api/health').then((r) => r.json()).then((h) => { if (h.demo && $('#demo-note')) $('#demo-note').hidden = false; }).catch(() => {});
   $('#lf').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;

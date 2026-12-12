@@ -20,9 +20,10 @@ export const SIZE_CLASSES = { small: 'صغيرة', sedan: 'صالون', suv: 'ج
 
 export default (r) => {
   // for uptime monitors (UptimeRobot, Better Stack…): no data, just "alive and the database answers"
-  r.get('/api/health', () => ({ ok: !!one('SELECT 1 x'), time: new Date().toISOString(), version: process.env.npm_package_version || null }));
+  r.get('/api/health', () => ({ ok: !!one('SELECT 1 x'), time: new Date().toISOString(), version: process.env.npm_package_version || null, demo: process.env.DEMO_MODE === '1' }));
 
   r.get('/api/meta', requireAuth, (ctx) => ({
+    demo: process.env.DEMO_MODE === '1', features: { builder: process.env.DISABLE_BUILDER !== '1' },
     departments: ctx.branch ? DEPTS(ctx.branch).map((d) => ({ ...d, ...one('SELECT icon, sort FROM departments WHERE code = ?', [d.code]) })) : [],
     allDepartments: all('SELECT * FROM departments WHERE active = 1 ORDER BY sort'),
     branch: ctx.branchRow ? publicBranch(ctx.branchRow) : null,

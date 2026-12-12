@@ -22,7 +22,7 @@ export function intlPhone(p, cc = getSetting('messaging')?.country_code || '962'
 export const waLink = (phone, text) => `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
 
 export function publicUrl(path = '') {
-  const base = (getSetting('messaging')?.public_url || process.env.PUBLIC_URL || `http://localhost:${process.env.PORT || 4100}`).replace(/\/+$/, '');
+  const base = (getSetting('messaging')?.public_url || process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${process.env.PORT || 4100}`).replace(/\/+$/, '');
   return base + path;
 }
 

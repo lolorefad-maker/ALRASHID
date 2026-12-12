@@ -1,0 +1,31 @@
+# Render Blueprint — free demo of Al-Rashed OS (data resets when the free service sleeps; fine for showing clients).
+# For a paying client: change plan to starter, add the disk below, and set DEMO_MODE to "0".
+services:
+  - type: web
+    name: alrashed-os
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci --omit=dev
+    startCommand: node scripts/render-start.mjs
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: TZ
+        value: Asia/Amman
+      - key: TRUST_PROXY
+        value: "1"
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: DEMO_MODE
+        value: "1"
+      - key: DEMO_DAYS
+        value: "21"
+      - key: DISABLE_BUILDER
+        value: "1"
+    # disk:                # paid plans only
+    #   name: data
+    #   mountPath: /opt/render/project/src/data
+    #   sizeGB: 1
