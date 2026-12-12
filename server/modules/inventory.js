@@ -6,7 +6,7 @@ import { dateRange } from '../lib/util.js';
 import { stockForecast } from '../lib/analytics.js';
 
 export const CATEGORIES = {
-  consumable: 'مواد استهلاكية', tire: 'إطارات', oil: 'زيوت', filter: 'فلاتر', part: 'قطع غيار', battery: 'بطاريات', accessory: 'إكسسوارات',
+  consumable: 'مواد استهلاكية', tire: 'إطارات', oil: 'زيوت', grease: 'شحوم (بالكيلو)', weights: 'رصاص ترصيص (بالكيلو)', filter: 'فلاتر', part: 'قطع غيار', battery: 'بطاريات', accessory: 'إكسسوارات',
   drink: 'مشروبات', hot_drink: 'مشروبات ساخنة', snack: 'سناكات وحلويات', food: 'مأكولات', cafe_supply: 'مستلزمات الكافيتيريا', other: 'أخرى',
 };
 

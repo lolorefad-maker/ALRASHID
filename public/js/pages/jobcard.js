@@ -1,7 +1,7 @@
 // Job card / invoice: department-specific forms, worker timing, issuing, payment, void, print
 import {
   api, html, raw, icon, $, $$, on, listenScanner, cameraScan, cameraScanSupported, plate, money, qty, deptChip, dept, state, can, canDept, toast, errToast, modal, confirmBox,
-  ftime, fdt, mins, PAY, DEPT_ICON, formData, empty, esc, fdate, addDays, today,
+  ftime, fdt, mins, PAY, DEPT_ICON, formData, empty, esc, fdate, addDays, today, isMeasured, askQty, parseQty,
 } from '../lib.js';
 
 let cache = { services: null, items: null, employees: null };
@@ -151,7 +151,9 @@ export default async function (el, [id], { setTitle, setSub }) {
   async function addByBarcode(code) {
     try {
       const it = await api('/barcode/' + encodeURIComponent(code));
-      const r = await api(`/invoices/${id}/lines`, { method: 'POST', body: { dept: it.dept, entries: [{ kind: 'item', item_id: it.id, qty: 1 }] } });
+      const n = isMeasured(it.unit) ? await askQty({ name: it.name, unit: it.unit, price: it.price }) : 1;
+      if (!n) return;
+      const r = await api(`/invoices/${id}/lines`, { method: 'POST', body: { dept: it.dept, entries: [{ kind: 'item', item_id: it.id, qty: n }] } });
       inv = r.invoice; render(); toast(`أُضيف: ${it.name}`);
     } catch (e) { errToast(e); }
   }
@@ -218,6 +220,9 @@ export default async function (el, [id], { setTitle, setSub }) {
     const size = inv.size_class || 'sedan';
     const workerSel = html`<label class="field"><span>العامل / الفني</span><select class="input" name="worker_id"><option value="">—</option>${workers.map((w) => html`<option value="${w.id}">${w.name}</option>`)}</select></label>`;
     const durField = html`<label class="field"><span>مدة العمل (دقيقة)</span><input class="input" name="duration_min" inputmode="numeric" placeholder="أو استخدم زر بدء/إنهاء"></label>`;
+    // items sold by kilo/litre (grease, balancing lead…): tap → type the amount ("كيلو وربع") → priced automatically
+    const weighed = its.filter((i) => isMeasured(i.unit) && !['oil', 'consumable'].includes(i.category));
+    const weighSec = weighed.length ? html`<div class="field"><span>مواد بالكيلو — اضغط على المادة واكتب الكمية (كيلو وربع، ربع كيلو، 250 غرام…)</span><div class="pick-list" id="weigh">${weighed.map((i) => html`<button type="button" data-weigh="${i.id}"><b>${i.name}</b><small data-wl>${money(i.price, 3)} د.أ/${i.unit} · متوفر ${qty(i.qty)}</small></button>`)}</div></div>` : '';
     let body;
     if (code === 'wash') {
       const list = svc.filter((s) => !s.size_class || s.size_class === size);
@@ -234,6 +239,7 @@ export default async function (el, [id], { setTitle, setSub }) {
           <label class="field"><span>سعر البيع للإطار</span><input class="input" name="tire_price" inputmode="decimal" placeholder="حسب الصنف"></label>
           <label class="field"><span>المقاس</span><input class="input" name="tire_size" dir="ltr" placeholder="205/55R16"></label></div>
         <div class="field"><span>خدمات البناشر</span><div class="pick-list" id="svcs">${svcButtons(svc)}</div></div>
+        ${weighSec}
         <div class="form cols2">${workerSel}${durField}</div>
       </div>`;
     } else if (code === 'oil') {
@@ -244,6 +250,7 @@ export default async function (el, [id], { setTitle, setSub }) {
           <label class="field"><span>موعد التغيير القادم</span><input class="input" type="date" name="next_change_date" placeholder="تلقائي"><small>يُحسب تلقائياً حسب نوع الزيت إذا ترك فارغاً</small></label></div>
         <div class="field"><span>الفلاتر</span><div class="pick-list" data-multi="filter">${its.filter((i) => i.category === 'filter').map((i) => html`<button type="button" data-item="${i.id}"><b>${i.name}</b><small>${money(i.price)} د.أ · متوفر ${qty(i.qty)}</small></button>`)}</div></div>
         <div class="field"><span>الخدمات</span><div class="pick-list" id="svcs">${svcButtons(svc, svc.find((s) => s.name.includes('غيار زيت') && !s.name.includes('جير'))?.id)}</div></div>
+        ${weighSec}
         <div class="form cols2">${workerSel}${durField}</div>
       </div>`;
     } else if (code === 'electric') {
@@ -267,6 +274,13 @@ export default async function (el, [id], { setTitle, setSub }) {
     on(m.el, 'click', '#svcs button', (e, b) => b.classList.toggle('on'));
     on(m.el, 'click', '[data-single] button', (e, b) => { $$('button', b.parentElement).forEach((x) => x !== b && x.classList.remove('on')); b.classList.toggle('on'); const it = its.find((i) => i.id == b.dataset.item); const sz = m.el.querySelector('[name=tire_size]'); if (sz && it?.attrs?.size) sz.value = it.attrs.size; });
     on(m.el, 'click', '[data-multi] button', (e, b) => b.classList.toggle('on'));
+    on(m.el, 'click', '[data-weigh]', async (e, b) => {
+      const it = its.find((i) => i.id == b.dataset.weigh);
+      const n = await askQty({ name: it.name, unit: it.unit, price: it.price, initial: b.dataset.q || null });
+      if (n == null) return;
+      b.dataset.q = n; b.classList.add('on');
+      b.querySelector('[data-wl]').textContent = `${qty(n)} ${it.unit} = ${money(n * it.price, 3)} د.أ`;
+    });
     on(m.el, 'click', '[data-size] button', (e, b) => {
       $$('[data-size] button', m.el).forEach((x) => x.classList.toggle('on', x === b));
       $('#svcs', m.el).innerHTML = String(svcButtons(svc.filter((s) => !s.size_class || s.size_class === b.dataset.v)));
@@ -298,18 +312,19 @@ export default async function (el, [id], { setTitle, setSub }) {
       } else if (code === 'oil') {
         const o = $('[data-single] button.on', m.el);
         const meta = { odometer: f.odometer ? Number(f.odometer) : undefined, next_change_date: f.next_change_date || undefined };
-        if (o) entries.push({ kind: 'item', item_id: Number(o.dataset.item), qty: Number(f.oil_qty) || 4, worker_id, meta });
+        if (o) entries.push({ kind: 'item', item_id: Number(o.dataset.item), qty: parseQty(f.oil_qty) || 4, worker_id, meta });
         $$('[data-multi] button.on', m.el).forEach((b) => entries.push({ kind: 'item', item_id: Number(b.dataset.item), qty: 1, worker_id }));
         entries.push(...svcEntries());
       } else if (code === 'electric') {
         const meta = { fault_type: f.fault_type, repair_notes: f.repair_notes || undefined };
         entries.push(...svcEntries(meta));
         if (Number(f.labor) > 0) entries.push({ kind: 'labor', description: `أجرة عمل — ${f.fault_type}`, unit_price: Number(f.labor), qty: 1, worker_id, duration_min: chosenSvc.length ? null : duration, meta });
-        $$('[data-part]', m.el).filter((i) => Number(i.value) > 0).forEach((i) => entries.push({ kind: 'item', item_id: Number(i.dataset.part), qty: Number(i.value), worker_id, meta: { fault_type: f.fault_type } }));
+        $$('[data-part]', m.el).filter((i) => parseQty(i.value) > 0).forEach((i) => entries.push({ kind: 'item', item_id: Number(i.dataset.part), qty: parseQty(i.value), worker_id, meta: { fault_type: f.fault_type } }));
       } else {
-        $$('[data-part]', m.el).filter((i) => Number(i.value) > 0).forEach((i) => entries.push({ kind: 'item', item_id: Number(i.dataset.part), qty: Number(i.value), worker_id }));
+        $$('[data-part]', m.el).filter((i) => parseQty(i.value) > 0).forEach((i) => entries.push({ kind: 'item', item_id: Number(i.dataset.part), qty: parseQty(i.value), worker_id }));
         entries.push(...svcEntries());
       }
+      $$('[data-weigh].on', m.el).forEach((b) => Number(b.dataset.q) > 0 && entries.push({ kind: 'item', item_id: Number(b.dataset.weigh), qty: Number(b.dataset.q), worker_id }));
       if (!entries.length) return toast('لم يتم اختيار أي خدمة أو منتج', 'err');
       btn.disabled = true;
       try { const r = await api(`/invoices/${id}/lines`, { method: 'POST', body: { dept: code, entries } }); inv = r.invoice; m.close(); render(); toast('تمت الإضافة'); }
@@ -324,7 +339,7 @@ export default async function (el, [id], { setTitle, setSub }) {
       title: 'تعديل البند',
       body: html`<form class="form cols2" id="lf">
         <label class="field full"><span>الوصف</span><input class="input" name="description" value="${l.description}"></label>
-        <label class="field"><span>الكمية</span><input class="input" name="qty" value="${l.qty}" inputmode="decimal"></label>
+        <label class="field"><span>الكمية${l.item_unit ? ` (${l.item_unit})` : ''}</span><input class="input" name="qty" value="${l.qty}" autocomplete="off"></label>
         <label class="field"><span>سعر الوحدة</span><input class="input" name="unit_price" value="${l.unit_price}" inputmode="decimal"></label>
         ${can('invoices.discount') ? html`<label class="field"><span>خصم على البند (د.أ)</span><input class="input" name="discount" value="${l.discount || 0}" inputmode="decimal"></label>` : ''}
         <label class="field"><span>مدة العمل (دقيقة)</span><input class="input" name="duration_min" value="${l.duration_min ?? ''}" inputmode="numeric"></label>
@@ -334,6 +349,7 @@ export default async function (el, [id], { setTitle, setSub }) {
     });
     on(m.el, 'click', '[data-save]', async () => {
       const f = formData($('#lf', m.el));
+      const q = parseQty(f.qty); if (!q) return toast('الكمية غير مفهومة', 'err'); f.qty = q;
       try { inv = await api(`/invoices/${id}/lines/${l.id}`, { method: 'PUT', body: { ...f, worker_id: f.worker_id ? Number(f.worker_id) : null } }); m.close(); render(); } catch (err) { errToast(err); }
     });
   }

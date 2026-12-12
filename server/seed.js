@@ -87,6 +87,7 @@ function seedCatalog() {
   I('W-FR', 'معطر سيارة', 'wash', 'consumable', 'قطعة', 0.3, 1, 60, {}, 0, sup.clean);
   I('W-IN', 'منظف داخلي', 'wash', 'consumable', 'لتر', 2, 0, 15, {}, 0, sup.clean);
   // tires
+  I('T-LW', 'رصاص ترصيص — بالكيلو', 'tires', 'weights', 'كيلو', 3, 6, 3, {}, 0, sup.tires);
   I('T-BR15', 'إطار Bridgestone 195/65R15', 'tires', 'tire', 'إطار', 38, 52, 8, { size: '195/65R15', brand: 'Bridgestone' }, 0, sup.tires);
   I('T-MI16', 'إطار Michelin 205/55R16', 'tires', 'tire', 'إطار', 55, 76, 8, { size: '205/55R16', brand: 'Michelin' }, 0, sup.tires);
   I('T-HK17', 'إطار Hankook 225/65R17', 'tires', 'tire', 'إطار', 52, 72, 8, { size: '225/65R17', brand: 'Hankook' }, 0, sup.tires);
@@ -98,6 +99,7 @@ function seedCatalog() {
   I('O-5W30', 'زيت Total Quartz 5W-30', 'oil', 'oil', 'لتر', 3.2, 5, 24, { viscosity: '5W-30', interval_km: 7500, interval_days: 120 }, 0, sup.oil);
   I('O-0W20', 'زيت Mobil 1 0W-20', 'oil', 'oil', 'لتر', 5, 7, 16, { viscosity: '0W-20', interval_km: 10000, interval_days: 180 }, 0, sup.oil);
   I('O-10W40', 'زيت Castrol 10W-40', 'oil', 'oil', 'لتر', 2.5, 3.5, 24, { viscosity: '10W-40', interval_km: 5000, interval_days: 60 }, 0, sup.oil);
+  I('O-GR', 'شحم (جريس) — بالكيلو', 'oil', 'grease', 'كيلو', 2.5, 4, 5, {}, 0, sup.oil);
   I('O-FT', 'فلتر زيت تويوتا', 'oil', 'filter', 'قطعة', 2, 4, 10, { fits: 'Toyota' }, 0, sup.oil);
   I('O-FH', 'فلتر زيت هيونداي/كيا', 'oil', 'filter', 'قطعة', 1.8, 3.5, 10, { fits: 'Hyundai/Kia' }, 0, sup.oil);
   I('O-FA', 'فلتر هواء', 'oil', 'filter', 'قطعة', 3, 6, 8, {}, 0, sup.oil);

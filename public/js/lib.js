@@ -282,7 +282,7 @@ export function modal({ title, body, footer, size = '', onMount, onClose }) {
     <div class="modal-b">${body}</div>${footer ? html`<div class="modal-f">${footer}</div>` : ''}</div>`);
   document.body.appendChild(ov);
   const close = () => { ov.remove(); document.removeEventListener('keydown', esc); onClose?.(); };
-  const esc = (e) => e.key === 'Escape' && close();
+  const esc = (e) => { if (e.key === 'Escape' && [...document.querySelectorAll('.overlay')].pop() === ov) close(); }; // nested dialogs: only the top one closes
   document.addEventListener('keydown', esc);
   ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
   on(ov, 'click', '[data-close]', close);
@@ -290,6 +290,70 @@ export function modal({ title, body, footer, size = '', onMount, onClose }) {
   onMount?.(m);
   setTimeout(() => ov.querySelector('input:not([type=hidden]),select,textarea')?.focus(), 30);
   return m;
+}
+// ---------- selling by weight / volume ----------
+/** units sold in fractions (kilo, litre, metre…) → the cashier types the amount instead of tapping +1 */
+export const isMeasured = (unit) => /كيلو|كغ|كجم|kg|غرام|جرام|لتر|متر/i.test(unit || '');
+/**
+ * "1.25", "١٫٢٥", "1/4", "1 1/2", "كيلو وربع", "ربع كيلو", "كيلوين ونص", "3 الا ربع", "ثلاث ارباع", "250 غرام" → number (or null)
+ */
+export function parseQty(input) {
+  if (input == null) return null;
+  let t = String(input).trim().replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+    .replace(/[٫,]/g, '.').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
+  if (!t) return null;
+  if (/^\d*\.?\d+$/.test(t)) return +t > 0 ? +t : null;
+  const g = t.match(/^(\d*\.?\d+)\s*(غ|غم|غرام|جرام|جم|g|gr)$/i); if (g) return +g[1] / 1000;
+  const mixed = t.match(/^(\d+)\s+(\d+)\s*\/\s*(\d+)$/); if (mixed) return +mixed[1] + +mixed[2] / +mixed[3];
+  const fr = t.match(/^(\d+)\s*\/\s*(\d+)$/); if (fr) return +fr[2] ? +fr[1] / +fr[2] : null;
+  let frac = 0, joined = false, found = false;
+  for (const [re, v] of [[/(ثلاث|تلات|ثلاثه|تلاته)\s*ارباع/, 0.75], [/(الا|إلا)\s*ربع/, -0.25], [/ربع/, 0.25], [/(نص|نصف)/, 0.5], [/(ثلث|تلت)/, 1 / 3]]) {
+    const m = t.match(re); if (!m) continue;
+    found = true; frac = v; joined = v < 0 || /و\s*$/.test(t.slice(0, m.index)); t = (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length)).trim(); break;
+  }
+  let whole = null;
+  const d = t.match(/\d*\.?\d+/);
+  if (d) whole = +d[0];
+  else {
+    const W = [[/(كيلوين|لترين|مترين|اثنين|ثنتين|تنين)/, 2], [/(ثلاث|تلات)/, 3], [/اربع/, 4], [/خمس/, 5], [/ست/, 6], [/سبع/, 7], [/ثمان|تمان/, 8], [/تسع/, 9], [/عشر/, 10]];
+    for (const [re, v] of W) if (re.test(t)) { whole = v; break; }
+    if (whole == null && /(كيلو|لتر|متر|واحد)/.test(t) && (!found || joined)) whole = 1;
+  }
+  if (whole == null && !found) return null;
+  const n = (whole || 0) + frac;
+  return n > 0 ? Math.round(n * 1000) / 1000 : null;
+}
+/** ask how much of a weighed/measured item: quick fractions, free text ("كيلو وربع"), or by money amount → Promise<qty|null> */
+export function askQty({ name, unit = 'كيلو', price = 0, initial = null }) {
+  return new Promise((resolve) => {
+    let done = false;
+    const Q = [[0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [1.25, '1¼'], [1.5, '1½'], [2, '2'], [3, '3']];
+    const m = modal({
+      title: name,
+      body: html`<div class="form">
+        <div class="row small"><span class="muted grow">السعر</span><b class="num">${money(price, 3)}</b>&nbsp;<span class="muted">د.أ / ${unit}</span></div>
+        <div class="row wrap" style="gap:6px">${Q.map(([v, l]) => html`<button type="button" class="btn sm" data-q="${v}" style="min-width:52px"><b class="num">${l}</b></button>`)}</div>
+        <label class="field"><span>الكمية (${unit}) — اكتب رقماً أو "${unit} وربع"، "ربع ${unit}"، "250 غرام"</span><input class="input" id="aq-q" value="${initial ?? ''}" autocomplete="off" style="font-size:20px;height:48px"></label>
+        ${price > 0 ? html`<label class="field"><span>أو بالمبلغ (د.أ)</span><input class="input" id="aq-a" inputmode="decimal" autocomplete="off"></label>` : ''}
+        <div class="card pad row" style="justify-content:space-between"><span id="aq-txt" class="muted">اكتب الكمية</span><b class="num" id="aq-t" style="font-size:20px">—</b></div>
+      </div>`,
+      footer: html`<button class="btn primary" data-ok>إضافة</button><button class="btn ghost" data-close>إلغاء</button>`,
+      onClose: () => !done && resolve(null),
+    });
+    const qi = m.el.querySelector('#aq-q'), ai = m.el.querySelector('#aq-a');
+    let cur = parseQty(initial);
+    const show = () => {
+      m.el.querySelector('#aq-txt').textContent = cur ? `${qty(cur)} ${unit} × ${money(price, 3)}` : qi.value.trim() ? 'لم أفهم الكمية' : 'اكتب الكمية';
+      m.el.querySelector('#aq-t').textContent = cur ? money(cur * price, 3) + ' د.أ' : '—';
+    };
+    const ok = () => { if (!cur) { qi.focus(); return; } done = true; m.close(); resolve(cur); };
+    qi.addEventListener('input', () => { cur = parseQty(qi.value); if (ai) ai.value = ''; show(); });
+    ai?.addEventListener('input', () => { const a = parseQty(ai.value); cur = a && price ? Math.round((a / price) * 1000) / 1000 : null; qi.value = cur ? String(cur) : ''; show(); });
+    m.el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+    on(m.el, 'click', '[data-q]', (e, b) => { cur = Number(b.dataset.q); qi.value = String(cur); if (ai) ai.value = ''; show(); });
+    on(m.el, 'click', '[data-ok]', ok);
+    show(); setTimeout(() => qi.select(), 40);
+  });
 }
 export function confirmBox(text, { title = 'تأكيد', ok = 'تأكيد', danger = false, reason = false, placeholder = 'السبب' } = {}) {
   return new Promise((resolve) => {

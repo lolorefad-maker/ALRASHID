@@ -1,8 +1,8 @@
 // Point of sale / cashier: cafeteria + counter sales. Barcode scanner (USB/Bluetooth), phone camera scan, or tap a product.
-import { api, html, icon, $, $$, on, money, qty, deptChip, dept, state, can, toast, errToast, modal, PAY, listenScanner, cameraScan, cameraScanSupported, DEPT_ICON, ftime, empty, esc } from '../lib.js';
+import { api, html, icon, $, $$, on, money, qty, deptChip, dept, state, can, toast, errToast, modal, PAY, listenScanner, cameraScan, cameraScanSupported, DEPT_ICON, ftime, empty, esc, isMeasured, askQty } from '../lib.js';
 import { printReceipt } from './jobcard.js';
 
-const CAT_AR = { drink: 'مشروبات', hot_drink: 'ساخن', snack: 'سناكات', food: 'مأكولات', accessory: 'إكسسوارات', oil: 'زيوت', filter: 'فلاتر', part: 'قطع', battery: 'بطاريات', tire: 'إطارات', consumable: 'استهلاكي', cafe_supply: 'مستلزمات', other: 'أخرى' };
+const CAT_AR = { grease: 'شحوم', weights: 'رصاص ترصيص', drink: 'مشروبات', hot_drink: 'ساخن', snack: 'سناكات', food: 'مأكولات', accessory: 'إكسسوارات', oil: 'زيوت', filter: 'فلاتر', part: 'قطع', battery: 'بطاريات', tire: 'إطارات', consumable: 'استهلاكي', cafe_supply: 'مستلزمات', other: 'أخرى' };
 
 export default async function (el, _, { setSub }) {
   const cat = await api('/pos/catalog');
@@ -28,14 +28,14 @@ export default async function (el, _, { setSub }) {
         <div class="pos-grid">${list.length ? list.map((p) => html`<button class="pos-tile" data-add="${p.key}" style="--dc:${dept(p.dept).color}" ${p.type === 'item' && p.qty <= 0 ? 'data-out' : ''}>
           <span class="ic-box">${icon(p.type === 'service' ? 'coffee' : DEPT_ICON[p.dept] || 'box')}</span>
           <b>${p.name}</b>
-          <span class="row" style="gap:6px;justify-content:space-between;width:100%"><span class="num b">${money(p.price, 3)}</span>${p.type === 'item' ? html`<span class="xs ${p.qty <= 0 ? 'c-bad' : 'muted'}">${p.qty <= 0 ? 'نفد' : qty(p.qty)}</span>` : html`<span class="xs muted">تحضير</span>`}</span>
+          <span class="row" style="gap:6px;justify-content:space-between;width:100%"><span class="num b">${money(p.price, 3)}${p.type === 'item' && isMeasured(p.unit) ? html`<small class="muted"> / ${p.unit}</small>` : ''}</span>${p.type === 'item' ? html`<span class="xs ${p.qty <= 0 ? 'c-bad' : 'muted'}">${p.qty <= 0 ? 'نفد' : qty(p.qty)}</span>` : html`<span class="xs muted">تحضير</span>`}</span>
         </button>`) : html`<div class="card" style="grid-column:1/-1">${empty('لا توجد أصناف — أضفها من المخزون أو باستيراد Excel')}</div>`}</div>
       </div>
       <div class="card pos-cart">
         <div class="card-h"><h3>${icon('receipt', 'sm')} الفاتورة</h3><span class="grow"></span>${cart.length ? html`<button class="btn xs ghost" data-clear>${icon('trash', 'sm')} تفريغ</button>` : ''}</div>
         <div class="card-b cart-lines">${cart.length ? cart.map((l, i) => html`<div class="cart-line">
-          <div class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${l.name}</b><span class="xs muted num">${money(l.price, 3)} × ${qty(l.qty)}</span></div>
-          <div class="row" style="gap:4px"><button class="btn xs icon" data-dec="${i}">${icon('minus', 'sm')}</button><b class="num" style="min-width:22px;text-align:center">${qty(l.qty)}</b><button class="btn xs icon" data-inc="${i}">${icon('plus', 'sm')}</button></div>
+          <div class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${l.name}</b><span class="xs muted num">${money(l.price, 3)} × ${qty(l.qty)}${l.measured ? ' ' + l.unit : ''}</span></div>
+          <div class="row" style="gap:4px"><button class="btn xs icon" data-dec="${i}">${icon('minus', 'sm')}</button>${l.measured ? html`<button class="btn xs num" data-edit="${i}" title="تعديل الكمية">${qty(l.qty)} ${l.unit}</button>` : html`<b class="num" style="min-width:22px;text-align:center">${qty(l.qty)}</b>`}<button class="btn xs icon" data-inc="${i}">${icon('plus', 'sm')}</button></div>
           <b class="num" style="width:64px;text-align:end">${money(l.price * l.qty, 3)}</b></div>`) : html`<div class="empty" style="padding:30px 10px">${icon('barcode')}<div>امسح باركود أو اضغط على صنف</div></div>`}</div>
         <div class="card-b col" style="gap:6px;border-top:1px solid var(--line)">
           <div class="row"><span class="grow muted">المجموع</span><span class="num">${money(subtotal, 3)}</span></div>
@@ -50,10 +50,14 @@ export default async function (el, _, { setSub }) {
     if (document.activeElement === document.body || !document.activeElement || document.activeElement.id === 'code') { c.focus(); c.setSelectionRange(c.value.length, c.value.length); }
   }
 
-  function add(p, n = 1) {
+  // items sold by kilo/litre ask for the amount (¼, كيلو وربع, by money…); everything else adds 1
+  async function add(p, n) {
+    if (!p) return;
+    const measured = p.type === 'item' && isMeasured(p.unit);
+    if (n == null) { n = measured ? await askQty({ name: p.name, unit: p.unit, price: p.price }) : 1; if (!n) return; }
     if (p.type === 'item' && p.qty <= 0) toast(`${p.name}: المخزون صفر — سيتم رفض البيع عند الإصدار`, 'err');
     const ex = cart.find((l) => l.key === p.key);
-    if (ex) ex.qty += n; else cart.push({ key: p.key, type: p.type, id: p.id, name: p.name, price: p.price, qty: n });
+    if (ex) ex.qty = Math.round((ex.qty + n) * 1000) / 1000; else cart.push({ key: p.key, type: p.type, id: p.id, name: p.name, price: p.price, qty: n, unit: p.unit, measured });
     render();
   }
   async function byCode(code) {
@@ -120,8 +124,10 @@ export default async function (el, _, { setSub }) {
   }
 
   on(el, 'click', '[data-add]', (e, b) => add(all.find((p) => p.key === b.dataset.add)));
-  on(el, 'click', '[data-inc]', (e, b) => { cart[b.dataset.inc].qty++; render(); });
-  on(el, 'click', '[data-dec]', (e, b) => { const l = cart[b.dataset.dec]; l.qty--; if (l.qty <= 0) cart.splice(b.dataset.dec, 1); render(); });
+  const step = (l) => (l.measured ? 0.25 : 1);
+  on(el, 'click', '[data-inc]', (e, b) => { const l = cart[b.dataset.inc]; l.qty = Math.round((l.qty + step(l)) * 1000) / 1000; render(); });
+  on(el, 'click', '[data-dec]', (e, b) => { const l = cart[b.dataset.dec]; l.qty = Math.round((l.qty - step(l)) * 1000) / 1000; if (l.qty <= 0.0001) cart.splice(b.dataset.dec, 1); render(); });
+  on(el, 'click', '[data-edit]', async (e, b) => { const l = cart[b.dataset.edit]; const n = await askQty({ name: l.name, unit: l.unit, price: l.price, initial: l.qty }); if (n) { l.qty = n; render(); } });
   on(el, 'click', '[data-clear]', () => { cart = []; discount = 0; render(); });
   on(el, 'click', '[data-f]', (e, b) => { filter = b.dataset.f; render(); });
   on(el, 'click', '[data-pay]', (e, b) => pay(b.dataset.pay));
