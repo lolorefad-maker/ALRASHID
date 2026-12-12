@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>احجز موعدك — الراشد</title>
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --ink: #0B1424; --muted: #6B7A90; --line: #E3E8EF; --gold: #C9A227; --good: #15803D; --bad: #C0392B; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; background: #F4F6FA; color: var(--ink); }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 18px 14px 50px; }
+  header { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+  .mark { width: 46px; height: 46px; border-radius: 14px; background: var(--ink); color: var(--gold); display: grid; place-items: center; font-weight: 700; font-size: 22px; }
+  h1 { margin: 0; font-size: 19px; } .muted { color: var(--muted); font-size: 13px; }
+  .card { background: #fff; border-radius: 18px; padding: 18px; box-shadow: 0 6px 24px rgba(11, 20, 36, .07); margin-bottom: 14px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { border: 1.5px solid var(--line); background: #fff; border-radius: 12px; padding: 9px 13px; font: inherit; font-size: 14px; cursor: pointer; color: var(--ink); }
+  .chip.on { border-color: var(--ink); background: var(--ink); color: #fff; }
+  .chip:disabled { opacity: .35; cursor: not-allowed; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  input, select { width: 100%; font: inherit; font-size: 15px; padding: 11px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); }
+  input:focus, select:focus { outline: none; border-color: var(--gold); }
+  .btn { width: 100%; margin-top: 14px; padding: 14px; border: 0; border-radius: 14px; background: var(--gold); color: var(--ink); font: inherit; font-weight: 700; font-size: 16px; cursor: pointer; }
+  .btn:disabled { opacity: .5; } .err { color: var(--bad); font-size: 14px; margin-top: 8px; } .ok { color: var(--good); }
+  .hp { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; clip-path: inset(50%); } .notice { font-size: 12px; color: var(--muted); text-align: center; margin-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"><div class="muted">جاري التحميل…</div></div>
+<script>
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const app = document.getElementById('app');
+  const params = new URLSearchParams(location.search);
+  const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  const j = (r) => r.json().then((x) => { if (!r.ok) throw new Error(x.error || 'خطأ'); return x; });
+
+  // cancel link from the confirmation message: /book?c=<token>
+  if (params.get('c')) {
+    const t = params.get('c');
+    fetch('/api/public/booking-status/' + encodeURIComponent(t)).then(j).then((a) => {
+      const active = ['booked', 'confirmed'].includes(a.status);
+      app.innerHTML = `<div class="card"><h2>موعدك في ${esc(a.branch)}</h2><div>${esc(a.dept_name)} — ${esc(a.start_at.slice(0, 16))}</div>
+        <div class="muted" id="stl" style="margin-top:6px">الحالة: ${{ booked: 'محجوز', confirmed: 'مؤكد', arrived: 'تم', cancelled: 'ملغى', no_show: 'لم تحضر' }[a.status] || a.status}</div>
+        ${active ? '<button class="btn" id="cx" style="background:#FDECEA;color:#C0392B">إلغاء الموعد</button>' : ''}<div id="m"></div></div>`;
+      document.getElementById('cx')?.addEventListener('click', () => fetch('/api/public/booking-cancel/' + encodeURIComponent(t), { method: 'POST' }).then(j)
+        .then(() => { document.getElementById('m').innerHTML = '<p class="ok">تم إلغاء الموعد.</p>'; document.getElementById('stl').textContent = 'الحالة: ملغى'; document.getElementById('cx').remove(); })
+        .catch((e) => { document.getElementById('m').innerHTML = `<p class="err">${esc(e.message)}</p>`; }));
+    }).catch((e) => { app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
+  } else {
+    const code = decodeURIComponent(location.pathname.split('/')[2] || params.get('b') || 'B1');
+    fetch('/api/public/booking/' + encodeURIComponent(code)).then(j).then(init).catch((e) => { app.innerHTML = `<div class="card">${esc(e.message)}</div>`; });
+  }
+
+  function init(d) {
+    const st = { dept: d.depts[0]?.code, date: d.today, time: null, service: '' };
+    const days = Array.from({ length: Math.min(d.days_ahead, 14) + 1 }, (_, i) => addDays(d.today, i)).filter((x) => !(d.closed_days || []).includes(new Date(x + 'T12:00:00').getDay()));
+    st.date = days[0];
+    app.innerHTML = `
+      <header><div class="mark">ر</div><div><h1>احجز موعدك — ${esc(d.branch.name)}</h1><div class="muted">${esc(d.branch.address || '')} ${d.branch.phone ? '· <span dir="ltr">' + esc(d.branch.phone) + '</span>' : ''}</div></div></header>
+      <div class="card"><h2>1. القسم</h2><div class="chips" id="depts">${d.depts.map((x) => `<button class="chip" data-dept="${esc(x.code)}">${esc(x.name)}</button>`).join('')}</div>
+        <label>الخدمة (اختياري)</label><select id="svc"></select></div>
+      <div class="card"><h2>2. اليوم</h2><div class="chips" id="days">${days.map((x, i) => `<button class="chip" data-day="${x}">${x === d.today ? 'اليوم' : x === addDays(d.today, 1) ? 'غداً' : DAYS[new Date(x + 'T12:00:00').getDay()]}<br><small>${x.slice(5).split('-').reverse().join('/')}</small></button>`).join('')}</div></div>
+      <div class="card"><h2>3. الوقت</h2><div class="chips" id="times"></div></div>
+      <form class="card" id="f"><h2>4. بياناتك</h2>
+        <label>الاسم</label><input name="name" required autocomplete="name">
+        <label>رقم الموبايل</label><input name="phone" required inputmode="tel" dir="ltr" placeholder="07XXXXXXXX" autocomplete="tel">
+        <label>رقم اللوحة (اختياري)</label><input name="plate" dir="ltr" placeholder="12-34567">
+        <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <button class="btn" id="go" disabled>تأكيد الحجز</button><div id="msg"></div></form>
+      <div class="notice">سنرسل لك تأكيداً على واتساب. بياناتك تُستخدم لهذا الموعد فقط.</div>`;
+    const svcSel = document.getElementById('svc');
+    const fillSvc = () => { svcSel.innerHTML = '<option value="">—</option>' + d.services.filter((s) => s.dept === st.dept).map((s) => `<option value="${s.id}">${esc(s.name)} — ${Number(s.price).toFixed(2)} د.أ</option>`).join(''); };
+    const mark = (sel, attr, v) => document.querySelectorAll(sel).forEach((b) => b.classList.toggle('on', b.dataset[attr] === v));
+    const loadTimes = () => {
+      st.time = null; document.getElementById('go').disabled = true;
+      const box = document.getElementById('times'); box.innerHTML = '<span class="muted">…</span>';
+      fetch(`/api/public/booking/${encodeURIComponent(d.branch.code)}/slots?date=${st.date}&dept=${st.dept}`).then(j).then((t) => {
+        box.innerHTML = t.length ? t.map((x) => `<button class="chip" data-time="${x}">${x}</button>`).join('') : '<span class="muted">لا توجد أوقات متاحة في هذا اليوم — جرّب يوماً آخر</span>';
+      });
+    };
+    app.addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b || b.id === 'go' || b.id === 'cx') return;
+      e.preventDefault();
+      if (b.dataset.dept) { st.dept = b.dataset.dept; mark('[data-dept]', 'dept', st.dept); fillSvc(); loadTimes(); }
+      if (b.dataset.day) { st.date = b.dataset.day; mark('[data-day]', 'day', st.date); loadTimes(); }
+      if (b.dataset.time) { st.time = b.dataset.time; mark('[data-time]', 'time', st.time); document.getElementById('go').disabled = false; }
+    });
+    document.getElementById('f').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.target, btn = document.getElementById('go'), msg = document.getElementById('msg');
+      btn.disabled = true; msg.innerHTML = '';
+      fetch('/api/public/booking/' + encodeURIComponent(d.branch.code), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: f.name.value, phone: f.phone.value, plate: f.plate.value, website: f.website.value, dept: st.dept, service_id: svcSel.value || undefined, date: st.date, time: st.time }) })
+        .then(j).then((r) => {
+          app.innerHTML = `<div class="card" style="text-align:center"><div style="font-size:44px">✓</div><h2>تم حجز موعدك</h2><div>${esc(d.depts.find((x) => x.code === st.dept)?.name)} — ${esc(r.start_at.slice(0, 16))}</div>
+            <p class="muted">بانتظارك في ${esc(d.branch.name)}. للإلغاء استخدم الرابط في رسالة التأكيد.</p><a class="muted" href="/book?c=${encodeURIComponent(r.token)}">إدارة الحجز</a></div>`;
+        }).catch((err) => { msg.innerHTML = `<div class="err">${esc(err.message)}</div>`; btn.disabled = false; if (/محجوز/.test(err.message)) loadTimes(); });
+    });
+    mark('[data-dept]', 'dept', st.dept); mark('[data-day]', 'day', st.date); fillSvc(); loadTimes();
+  }
+</script>
+</body>
+</html>

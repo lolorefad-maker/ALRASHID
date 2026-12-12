@@ -1,6 +1,6 @@
 // Authentication, sessions, roles & permissions, audit
 import crypto from 'node:crypto';
-import { one, run, all, nowLocal, parseJSON } from './db.js';
+import { one, run, all, nowLocal, parseJSON, getSetting } from './db.js';
 import { HttpError, forbidden } from './http.js';
 
 // ---------- passwords ----------
@@ -155,8 +155,10 @@ export function apiKeyUser(key) {
   return { id: 0, username: 'api:' + k.prefix, name: 'API: ' + k.name, role: 'accountant', depts: '[]', branches: k.branches || '[]', apiKey: k, scopes: parseJSON(k.scopes, ['read']) };
 }
 
+/** behind a reverse proxy (Caddy / nginx / Cloudflare) set TRUST_PROXY=1; otherwise these headers could be forged to dodge login limits */
 export function clientIp(req) {
-  return String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  if (process.env.TRUST_PROXY === '1') return String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  return String(req.socket.remoteAddress || '');
 }
 
 export function parseCookies(req) {
@@ -205,16 +207,23 @@ export function audit(ctx, action, entity, entityId, { summary, before, after, r
   );
 }
 
+/** the owner can require two-step verification for some roles; such a user must set it up before using the system */
+export function mustSetup2fa(u) {
+  if (!u || u.apiKey || u.totp_enabled) return false;
+  return (getSetting('security')?.require_2fa_roles || []).includes(u.role);
+}
+
 export function publicUser(u) {
   if (!u) return null;
   return {
+    totp_enabled: !!u.totp_enabled, must_setup_2fa: mustSetup2fa(u), phone: u.phone || null,
     id: u.id, username: u.username, name: u.name, role: u.role, roleName: ROLES[u.role]?.name || u.role,
     depts: userDepts(u), branches: userBranches(u), employee_id: u.employee_id, perms: [...userPerms(u)], must_change_password: !!u.must_change_password,
   };
 }
 
 export function listUsers() {
-  return all('SELECT id, username, name, role, depts, branches, employee_id, active, last_login_at, created_at FROM users ORDER BY id').map((u) => ({
+  return all('SELECT id, username, name, phone, role, depts, branches, employee_id, active, totp_enabled, last_login_at, created_at FROM users ORDER BY id').map((u) => ({
     ...u, depts: parseJSON(u.depts, []), branches: parseJSON(u.branches, []), roleName: ROLES[u.role]?.name,
   }));
 }

@@ -434,6 +434,11 @@ COPY(2); COPY(3);
 demoBranch(1, { depts: ALL5, scale: 1, prefix: 'RS', mix: { oil: 1, tires: 1, accessories: 1 }, user: 'jordan', short: 'الأردن' });
 demoBranch(2, { depts: ['wash', 'oil', 'tires'], scale: 0.6, prefix: 'RK', mix: { oil: 1.4, tires: 1.3, accessories: 0 }, user: 'khalda', short: 'خلدا' });
 demoBranch(3, { depts: ['wash', 'accessories'], scale: 0.4, prefix: 'RX', mix: { oil: 0, tires: 0, accessories: 2.2 }, user: 'airport', short: 'إكسبرس' });
+// wash subscription packages on every branch (sold from "Subscriptions")
+for (const b of [1, 2, 3]) {
+  run(`INSERT INTO sub_plans(branch_id, name, price, days, washes, dept) VALUES (?, 'باقة 4 غسلات شهرية', 18, 30, 4, 'wash')`, [b]);
+  run(`INSERT INTO sub_plans(branch_id, name, price, days, washes, dept) VALUES (?, 'غسيل غير محدود — شهر', 35, 30, NULL, 'wash')`, [b]);
+}
 console.log('  posting journal entries…');
 console.log('  ✓ journal entries:', postPending());
 

@@ -15,25 +15,9 @@ export function findByBarcode(code, branch) {
   return one('SELECT * FROM items WHERE branch_id = ? AND active = 1 AND (barcode = ? OR lower(sku) = lower(?)) ORDER BY barcode = ? DESC LIMIT 1', [branch, c, c, c]);
 }
 
-export default (r) => {
-  // everything the cashier can sell in this branch: products with a price + services of counter departments (cafeteria drinks made to order…)
-  r.get('/api/pos/catalog', perm('invoices.issue', 'invoices.create'), (ctx) => {
-    const depts = DEPTS(ctx.branch).map((d) => d.code).filter((d) => canDept(ctx.user, d));
-    const inList = depts.map((d) => `'${d}'`).join(',') || "''";
-    const items = all(`SELECT id, sku, barcode, name, dept, category, unit, price, qty, attrs FROM items WHERE branch_id = ? AND active = 1 AND price > 0 AND dept IN (${inList}) ORDER BY dept, category, name`, [ctx.branch])
-      .map((i) => ({ ...i, attrs: parseJSON(i.attrs, {}), type: 'item' }));
-    const services = all(`SELECT id, dept, name, price, size_class FROM services WHERE branch_id = ? AND active = 1 AND dept = 'cafe' ORDER BY name`, [ctx.branch]).map((s) => ({ ...s, type: 'service' }));
-    return { depts, items, services };
-  });
-
-  r.get('/api/barcode/:code', perm('invoices.issue', 'invoices.create', 'inventory.view'), (ctx) => {
-    const it = findByBarcode(ctx.params.code, ctx.branch);
-    if (!it) throw notFound('لا يوجد صنف بهذا الباركود في هذا الفرع');
-    return { ...it, attrs: parseJSON(it.attrs, {}), cost: can(ctx.user, 'costs.view') ? it.cost : undefined };
-  });
-
-  r.post('/api/pos/sale', perm('invoices.issue'), (ctx) => {
-    const b = ctx.body;
+/** one counter sale = a normal invoice issued at once (also used by offline sync) */
+export function posSale(b, ctx) {
+  {
     const lines = Array.isArray(b.lines) ? b.lines.filter((l) => num(l.qty) > 0).slice(0, 300) : [];
     if (!lines.length) throw bad('السلة فارغة');
     if (lines.some((l) => num(l.discount) > 0 || (l.unit_price != null && l.unit_price !== '')) && !can(ctx.user, 'invoices.discount')) {
@@ -61,7 +45,27 @@ export default (r) => {
       run(`DELETE FROM invoices WHERE id = ? AND status = 'draft'`, [id]);
       throw e;
     }
+  }
+}
+
+export default (r) => {
+  // everything the cashier can sell in this branch: products with a price + services of counter departments (cafeteria drinks made to order…)
+  r.get('/api/pos/catalog', perm('invoices.issue', 'invoices.create'), (ctx) => {
+    const depts = DEPTS(ctx.branch).map((d) => d.code).filter((d) => canDept(ctx.user, d));
+    const inList = depts.map((d) => `'${d}'`).join(',') || "''";
+    const items = all(`SELECT id, sku, barcode, name, dept, category, unit, price, qty, attrs FROM items WHERE branch_id = ? AND active = 1 AND price > 0 AND dept IN (${inList}) ORDER BY dept, category, name`, [ctx.branch])
+      .map((i) => ({ ...i, attrs: parseJSON(i.attrs, {}), type: 'item' }));
+    const services = all(`SELECT id, dept, name, price, size_class FROM services WHERE branch_id = ? AND active = 1 AND dept = 'cafe' ORDER BY name`, [ctx.branch]).map((s) => ({ ...s, type: 'service' }));
+    return { depts, items, services };
   });
+
+  r.get('/api/barcode/:code', perm('invoices.issue', 'invoices.create', 'inventory.view'), (ctx) => {
+    const it = findByBarcode(ctx.params.code, ctx.branch);
+    if (!it) throw notFound('لا يوجد صنف بهذا الباركود في هذا الفرع');
+    return { ...it, attrs: parseJSON(it.attrs, {}), cost: can(ctx.user, 'costs.view') ? it.cost : undefined };
+  });
+
+  r.post('/api/pos/sale', perm('invoices.issue'), (ctx) => posSale(ctx.body, ctx));
 
   r.get('/api/pos/today', perm('invoices.issue'), (ctx) => {
     const date = ctx.query.date || today();

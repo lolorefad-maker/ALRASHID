@@ -96,7 +96,17 @@ export default async function (el, _, { setSub }) {
   async function pay(method) {
     if (!cart.length) return toast('السلة فارغة', 'err');
     try {
-      const inv = await api('/pos/sale', { method: 'POST', body: { payment_method: method, discount: discount || undefined, lines: cart.map((l) => (l.type === 'service' ? { service_id: l.id, qty: l.qty } : { item_id: l.id, qty: l.qty })) } });
+      const total = cart.reduce((a, l) => a + l.price * l.qty, 0) - (discount || 0);
+      const inv = await api('/pos/sale', { method: 'POST', body: { payment_method: method, discount: discount || undefined, lines: cart.map((l) => (l.type === 'service' ? { service_id: l.id, qty: l.qty, name: l.name } : { item_id: l.id, qty: l.qty, name: l.name })) } });
+      if (inv.offline) {
+        // no internet: the sale waits on this device; the tax invoice is issued when it syncs
+        for (const l of cart) { const p = all.find((x) => x.key === l.key); if (p && p.type === 'item') p.qty -= l.qty; }
+        printReceipt({ offline: true, number: 'مؤقت-' + inv.op_id.slice(0, 6).toUpperCase(), total, payment_method: method, issued_at: new Date().toISOString(), lines: cart.map((l) => ({ description: l.name, qty: l.qty, unit_price: l.price, line_total: l.price * l.qty })), discount: discount || 0, tax: 0 });
+        cart = []; discount = 0;
+        toast(`بدون إنترنت — حُفظ البيع على الجهاز (${money(total, 3)} د.أ) وستصدر الفاتورة عند رجوع الاتصال`);
+        render();
+        return;
+      }
       last = inv;
       for (const l of cart) { const p = all.find((x) => x.key === l.key); if (p && p.type === 'item') p.qty -= l.qty; }
       cart = []; discount = 0;

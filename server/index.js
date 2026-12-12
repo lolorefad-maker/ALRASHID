@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './core/db.js';
 import { Router, HttpError, readBody, send } from './core/http.js';
-import { sessionUser, apiKeyUser, parseCookies, clientIp, resolveBranch } from './core/auth.js';
+import { sessionUser, apiKeyUser, parseCookies, clientIp, resolveBranch, mustSetup2fa } from './core/auth.js';
 import { bootstrap } from './bootstrap.js';
 import { scheduleBackups } from './lib/backup.js';
 
@@ -29,12 +29,18 @@ import posRoutes from './modules/pos.js';
 import linkedRoutes from './modules/linked.js';
 import builderRoutes from './modules/builder.js';
 import { resumeInstances } from './lib/builder.js';
+import messageRoutes from './modules/messages.js';
+import appointmentRoutes from './modules/appointments.js';
+import loyaltyRoutes from './modules/loyalty.js';
+import displayRoutes from './modules/display.js';
+import offlineRoutes from './modules/offline.js';
+import { startScheduler } from './lib/scheduler.js';
 
 bootstrap();
 
 const router = new Router();
 [authRoutes, coreRoutes, customerRoutes, visitRoutes, invoiceRoutes, inventoryRoutes, financeRoutes, hrRoutes,
-  cameraRoutes, aiRoutes, einvoiceRoutes, adminRoutes, publicApiRoutes, dashboardRoutes, branchRoutes, productRoutes, accountingRoutes, posRoutes, linkedRoutes, builderRoutes].forEach((r) => r(router));
+  cameraRoutes, aiRoutes, einvoiceRoutes, adminRoutes, publicApiRoutes, dashboardRoutes, branchRoutes, productRoutes, accountingRoutes, posRoutes, linkedRoutes, builderRoutes, messageRoutes, appointmentRoutes, loyaltyRoutes, displayRoutes, offlineRoutes].forEach((r) => r(router));
 
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const MIME = {
@@ -51,6 +57,10 @@ const SECURITY_HEADERS = {
 
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
+  // public pages for customers (no login): receipt link, online booking, waiting-room screen
+  if (/^\/r\/[\w-]{20,}$/.test(rel)) rel = '/receipt.html';
+  else if (rel === '/book' || rel.startsWith('/book/')) rel = '/book.html';
+  else if (rel === '/screen') rel = '/screen.html';
   if (rel === '/' || !path.extname(rel)) rel = '/index.html'; // SPA fallback
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, 'Forbidden');
@@ -90,6 +100,8 @@ const server = http.createServer(async (req, res) => {
     if (bearer?.startsWith('rk_')) ctx.user = apiKeyUser(bearer);
     else ctx.user = sessionUser(bearer || parseCookies(req).rs_session);
     ctx.branch = resolveBranch(ctx);
+    if (mustSetup2fa(ctx.user) && !pathname.startsWith('/api/auth/') && pathname !== '/api/meta')
+      throw new HttpError(403, 'فعّل التحقق بخطوتين لحسابك أولاً (حسابي ← التحقق بخطوتين)', { code: 'setup_2fa' });
 
     // CSRF guard for cookie-based state-changing requests
     if (req.method !== 'GET' && !bearer && ctx.user) {
@@ -127,5 +139,6 @@ const PORT = Number(process.env.PORT || 4100);
 server.listen(PORT, () => {
   console.log(`\n  Al-Rashed OS  ▸  http://localhost:${PORT}\n`);
   scheduleBackups();
+  startScheduler();
   resumeInstances().catch((e) => console.error('[builder]', e.message));
 });

@@ -8,7 +8,9 @@ export default async function (el, _, { setSub }) {
   const keys = depts.map((x) => ({ key: x.code, label: x.name, color: x.color }));
   const nowH = new Date().getHours();
 
+  const off = can('backup.manage') ? await api('/backups/offsite').catch(() => null) : null;
   el.innerHTML = String(html`
+  ${off && !off.healthy ? html`<a class="alert alert-warn mb" href="#/reports?tab=backup" style="display:flex"><span class="ic-box">${icon('alert', 'sm')}</span><div class="grow small"><b>النسخ الاحتياطي غير آمن:</b> ${off.warning}. اضغط لإعداد نسخة خارجية مشفرة (Google Drive / OneDrive / R2).</div></a>` : ''}
   <div class="grid g4">
     <div class="card kpi hero">
       <div class="lbl">${icon('wallet', 'sm')} إيرادات اليوم</div>

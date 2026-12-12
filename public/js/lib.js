@@ -2,19 +2,87 @@
 export const state = { user: null, meta: null };
 
 // ---------- API ----------
+// Offline branch mode: a few reads are kept on the device (so the app opens without internet) and two writes can wait
+// in a queue on the device — car entry and counter sales — then sync with a unique op_id (never duplicated on the server).
+const CACHE_GET = [/^\/auth\/me$/, /^\/meta$/, /^\/pos\/catalog$/, /^\/visits\/open$/, /^\/services$/, /^\/sub-plans$/];
+const QUEUE_OPS = { 'POST /visits': 'visit', 'POST /pos/sale': 'pos_sale' };
+const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2));
+const localNow = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+
+export const offline = {
+  on: false,
+  queue: () => LS.get('rs-offline-queue', []),
+  failed: () => LS.get('rs-offline-failed', []),
+  listeners: new Set(),
+  notify() { for (const f of this.listeners) try { f(); } catch {} },
+  set(v) { if (this.on !== v) { this.on = v; this.notify(); if (!v) this.flush(); } },
+  add(kind, payload) {
+    const op = { op_id: uid(), kind, payload, at: localNow(), branch: currentBranch() };
+    LS.set('rs-offline-queue', [...this.queue(), op]);
+    this.notify();
+    return op;
+  },
+  flushing: false,
+  async flush() {
+    const q = this.queue();
+    if (!q.length || this.flushing) return;
+    this.flushing = true; this.notify();
+    try {
+      for (const br of [...new Set(q.map((o) => o.branch))]) {
+        const ops = q.filter((o) => o.branch === br);
+        const res = await fetch('/api/offline/sync', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(br ? { 'X-Branch': br } : {}) }, body: JSON.stringify({ ops }) });
+        if (!res.ok) { if (res.status === 401) break; continue; }
+        const { results } = await res.json();
+        const doneIds = new Set(results.map((r) => r.op_id));
+        const bad = results.filter((r) => !r.ok).map((r) => ({ ...ops.find((o) => o.op_id === r.op_id), error: r.error }));
+        LS.set('rs-offline-queue', this.queue().filter((o) => !doneIds.has(o.op_id)));
+        if (bad.length) LS.set('rs-offline-failed', [...this.failed(), ...bad].slice(-100));
+        const okN = results.filter((r) => r.ok).length;
+        if (okN) toast(`تمت مزامنة ${okN} عملية سُجلت بدون إنترنت`);
+        if (bad.length) toast(`${bad.length} عملية لم تُقبل عند المزامنة — راجعها من شريط الاتصال`, 'err');
+      }
+      this.set(false);
+    } catch { this.set(true); }
+    finally { this.flushing = false; this.notify(); }
+  },
+  dismissFailed() { LS.set('rs-offline-failed', []); this.notify(); },
+};
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => offline.flush());
+  window.addEventListener('offline', () => offline.set(true));
+  setInterval(() => { if (offline.queue().length) offline.flush(); }, 20000);
+}
+
 export async function api(path, { method = 'GET', body, raw } = {}) {
   const headers = body !== undefined ? { 'Content-Type': 'application/json' } : {};
   const br = currentBranch();
   if (br) headers['X-Branch'] = br;
-  const res = await fetch('/api' + path, {
-    method, credentials: 'same-origin', headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  const cleanPath = path.split('?')[0];
+  let res;
+  try {
+    res = await fetch('/api' + path, {
+      method, credentials: 'same-origin', headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch (netErr) {
+    // no connection (or the server is unreachable)
+    offline.set(true);
+    if (method === 'GET' && CACHE_GET.some((re) => re.test(cleanPath))) {
+      const hit = LS.get('rs-cache:' + br + ':' + path, null);
+      if (hit) return hit;
+    }
+    const kind = QUEUE_OPS[`${method} ${cleanPath}`];
+    if (kind) { const op = offline.add(kind, body); return { offline: true, op_id: op.op_id }; }
+    throw new Error('لا يوجد اتصال بالإنترنت — هذه العملية تحتاج اتصالاً');
+  }
   if (raw) return res;
   let data = null;
   try { data = await res.json(); } catch {}
   if (res.status === 401 && !path.startsWith('/auth/')) { location.hash = '#/login'; throw new Error(data?.error || 'يرجى تسجيل الدخول'); }
   if (!res.ok) throw new Error(data?.error || `خطأ ${res.status}`);
+  if (offline.on) offline.set(false);
+  if (method === 'GET' && CACHE_GET.some((re) => re.test(cleanPath))) LS.set('rs-cache:' + br + ':' + path, data);
   return data;
 }
 export function currentBranch() { try { return localStorage.getItem('rs-branch') || ''; } catch { return ''; } }
@@ -143,6 +211,10 @@ const P = {
   utensils: 'M4 2v7a3 3 0 0 0 6 0V2M7 2v20M17 2c-2 0-3 3-3 7s1 5 3 5v8', bag: 'M5 7h14l-1 14H6zM9 7a3 3 0 0 1 6 0', hub: 'M12 2v6M12 16v6M2 12h6M16 12h6M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
   barcode: 'M3 5v14M7 5v14M10 5v14M14 5v14M17 5v14M21 5v14M3 5h2M19 5h2M3 19h2M19 19h2',
   pos: 'M4 3h16v8H4zM2 21h20l-2-10H4zM8 7h8M12 15v2',
+  chat: 'M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.4A8.5 8.5 0 1 1 21 12z',
+  tv: 'M3 5h18v12H3zM8 21h8M12 17v4',
+  gift: 'M20 12v9H4v-9M2 7h20v5H2zM12 21V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z',
+  wifi: 'M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0M12 20h.01',
   tag: 'M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8M7.5 7.5h.01', eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6',
   wrench: 'M14.7 6.3a4 4 0 0 0 5 5L22 14l-8 8-2.3-2.3a4 4 0 0 0-5-5L2 10l8-8z', link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
 };

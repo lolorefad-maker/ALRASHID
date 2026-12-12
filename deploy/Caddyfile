@@ -1,0 +1,9 @@
+# Caddy gets and renews the HTTPS certificate automatically (Let's Encrypt).
+# Replace rashed.example.com with your domain, point its DNS A record to the server, then: sudo systemctl reload caddy
+rashed.example.com {
+	encode gzip
+	reverse_proxy 127.0.0.1:4100
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+}

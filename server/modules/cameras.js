@@ -10,6 +10,28 @@ import { cameraReconciliation } from '../lib/analytics.js';
 import { readPlateVision, llmAvailable } from '../lib/llm.js';
 import { openVisit } from './visits.js';
 import { stationRead, closeStaysForVisit, staysReport } from '../lib/stations.js';
+import { addJob } from '../lib/scheduler.js';
+import { addDays } from '../core/db.js';
+
+/** privacy: plate photos are kept N days (setting), then deleted; reads themselves are kept for the audit trail up to event_days */
+export function purgeCameraData(day = today()) {
+  const p = getSetting('privacy') || {};
+  const snapDays = Math.max(1, Number(p.snapshot_days ?? 30)), eventDays = Math.max(snapDays, Number(p.event_days ?? 365));
+  const cut = addDays(day, -snapDays) + ' 00:00:00';
+  let files = 0;
+  for (const e of all(`SELECT id FROM camera_events WHERE at < ? AND image_url LIKE '/api/cameras/snapshot/%'`, [cut])) {
+    for (const ext of ['jpg', 'png', 'webp']) { const f = path.join(SNAP_DIR, `${e.id}.${ext}`); if (fs.existsSync(f)) { fs.unlinkSync(f); files++; } }
+  }
+  const cleared = run(`UPDATE camera_events SET image_url = NULL WHERE at < ? AND image_url IS NOT NULL`, [cut]).changes;
+  // orphan files (event already gone)
+  for (const f of fs.readdirSync(SNAP_DIR)) { const st = fs.statSync(path.join(SNAP_DIR, f)); if (Date.now() - st.mtimeMs > (snapDays + 1) * 864e5) { fs.unlinkSync(path.join(SNAP_DIR, f)); files++; } }
+  const old = addDays(day, -eventDays) + ' 00:00:00';
+  run(`UPDATE station_stays SET in_event_id = NULL, out_event_id = NULL WHERE entered_at < ?`, [old]);
+  run(`UPDATE visits SET camera_event_id = NULL WHERE camera_event_id IN (SELECT id FROM camera_events WHERE at < ?)`, [old]);
+  const events = run(`DELETE FROM camera_events WHERE at < ?`, [old]).changes;
+  return { files, cleared, events };
+}
+addJob('camera_retention', 'daily@03:00', (now) => purgeCameraData(today(now)));
 
 const SNAP_DIR = path.join(DATA_DIR, 'snapshots');
 fs.mkdirSync(SNAP_DIR, { recursive: true });
@@ -120,6 +142,12 @@ export default (r) => {
       if (fs.existsSync(f)) return send(ctx.res, 200, fs.readFileSync(f), { 'Content-Type': `image/${ext === 'jpg' ? 'jpeg' : ext}`, 'Cache-Control': 'private, max-age=86400' });
     }
     throw notFound();
+  });
+
+  r.post('/api/cameras/purge', perm('settings.manage'), (ctx) => {
+    const out = purgeCameraData();
+    audit(ctx, 'delete', 'camera_snapshots', null, { summary: `حذف صور الكاميرات الأقدم من ${getSetting('privacy')?.snapshot_days ?? 30} يوم (${out.files} صورة)` });
+    return out;
   });
 
   r.get('/api/cameras/accuracy', perm('cameras.view'), (ctx) => ({ engines: accuracyStats(ctx.branch, num(ctx.query.days, 30)), vision: llmAvailable() }));

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>فاتورتك — الراشد</title>
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --ink: #0B1424; --muted: #6B7A90; --line: #E6EAF0; --gold: #C9A227; --bad: #C0392B; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; background: #F4F6FA; color: var(--ink); }
+  .wrap { max-width: 460px; margin: 0 auto; padding: 20px 14px 40px; }
+  .card { background: #fff; border-radius: 18px; padding: 20px; box-shadow: 0 6px 24px rgba(11, 20, 36, .07); }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .mark { width: 40px; height: 40px; border-radius: 12px; background: var(--ink); color: var(--gold); display: grid; place-items: center; font-weight: 700; font-size: 20px; }
+  h1 { font-size: 17px; margin: 0; } .muted { color: var(--muted); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 10px; }
+  td { padding: 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; } td.n { text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .total { font-size: 26px; font-weight: 700; } .void { background: #FDECEA; color: var(--bad); padding: 8px 12px; border-radius: 10px; margin-bottom: 10px; font-weight: 600; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; padding: 4px 0; }
+  .plate { display: inline-block; border: 2px solid var(--ink); border-radius: 6px; padding: 1px 8px; font-weight: 700; direction: ltr; }
+  .center { text-align: center; } .qr { display: flex; justify-content: center; margin-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap"><div class="card" id="r"><div class="center muted">جاري التحميل…</div></div></div>
+<script src="/vendor/qrcode.js"></script>
+<script>
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const m = (n) => Number(n || 0).toFixed(3);
+  const PAY = { cash: 'نقداً', card: 'بطاقة', cliq: 'كليك', credit: 'ذمم (آجل)' };
+  const token = location.pathname.split('/').pop();
+  fetch('/api/public/receipt/' + encodeURIComponent(token)).then((r) => r.json().then((j) => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+    const el = document.getElementById('r');
+    if (!ok) { el.innerHTML = `<div class="center">${esc(j.error || 'الفاتورة غير موجودة')}</div>`; return; }
+    let qr = '';
+    try { if (j.einv_qr) { const q = qrcode(0, 'M'); q.addData(j.einv_qr); q.make(); qr = q.createSvgTag({ cellSize: 3, margin: 0 }); } } catch {}
+    el.innerHTML = `
+      <div class="brand"><div class="mark">ر</div><div><h1>${esc(j.branch?.name)}</h1><div class="muted">${esc(j.branch?.address || '')} ${j.branch?.phone ? '· <span dir="ltr">' + esc(j.branch.phone) + '</span>' : ''}</div></div></div>
+      ${j.status === 'void' ? '<div class="void">هذه الفاتورة ملغاة</div>' : ''}
+      <div class="row"><span class="muted">فاتورة رقم</span><b dir="ltr">${esc(j.number)}</b></div>
+      <div class="row"><span class="muted">التاريخ</span><span>${esc((j.issued_at || '').slice(0, 16))}</span></div>
+      ${j.plate ? `<div class="row"><span class="muted">السيارة</span><span class="plate">${esc(j.plate)}</span></div>` : ''}
+      ${j.branch?.tax_number ? `<div class="row"><span class="muted">الرقم الضريبي</span><span>${esc(j.branch.tax_number)}</span></div>` : ''}
+      <table>${j.lines.map((l) => `<tr><td>${esc(l.description)}<div class="muted">${Number(l.qty)} × ${m(l.unit_price)}${l.discount ? ' − ' + m(l.discount) : ''}</div></td><td class="n">${m(l.line_total)}</td></tr>`).join('')}</table>
+      ${j.discount ? `<div class="row"><span class="muted">خصم</span><span>- ${m(j.discount)}</span></div>` : ''}
+      ${j.points_discount ? `<div class="row"><span class="muted">نقاط الولاء</span><span>- ${m(j.points_discount)}</span></div>` : ''}
+      <div class="row"><span class="muted">منها ضريبة المبيعات</span><span>${m(j.tax)}</span></div>
+      <div class="row"><b>الإجمالي</b><span class="total">${m(j.total)} <small class="muted">د.أ</small></span></div>
+      <div class="row"><span class="muted">الدفع</span><span>${esc(PAY[j.payment_method] || j.payment_method)}${j.status !== 'void' && j.total - j.paid > 0.0005 ? ` — متبقي ${m(j.total - j.paid)}` : ''}</span></div>
+      ${qr ? `<div class="qr">${qr}</div><div class="center muted">رمز الفوترة الإلكترونية (جوفوترة)</div>` : ''}
+      <p class="center muted" style="margin-top:16px">${esc(j.footer)}</p>`;
+  }).catch(() => { document.getElementById('r').innerHTML = '<div class="center">تعذر الاتصال، حاول لاحقاً</div>'; });
+</script>
+</body>
+</html>

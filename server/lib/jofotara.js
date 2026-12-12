@@ -25,11 +25,12 @@ export function buildInvoiceXML(inv, opts = {}) {
 
   // spread invoice-level discount over lines pro-rata, convert to tax-exclusive amounts
   const subtotalIncl = inv.lines.reduce((s, l) => s + l.qty * l.unit_price, 0) || 1;
-  const invDisc = (inv.discount || 0) + inv.lines.reduce((s, l) => s + (l.discount || 0), 0);
+  const invLevel = (inv.discount || 0) + (inv.points_discount || 0); // manual discount + loyalty points
+  const invDisc = invLevel + inv.lines.reduce((s, l) => s + (l.discount || 0), 0);
   let sumExcl = 0, sumDisc = 0, sumTax = 0;
   const lines = inv.lines.map((l, i) => {
     const gross = l.qty * l.unit_price;
-    const discIncl = (l.discount || 0) + (inv.discount || 0) * (gross / subtotalIncl);
+    const discIncl = (l.discount || 0) + invLevel * (gross / subtotalIncl);
     const unitExcl = taxable && prices_include_tax ? l.unit_price / (1 + r) : l.unit_price;
     const discExcl = taxable && prices_include_tax ? discIncl / (1 + r) : discIncl;
     const ext = round3(l.qty * unitExcl - discExcl);

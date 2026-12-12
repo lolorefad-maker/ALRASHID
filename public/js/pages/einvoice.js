@@ -7,7 +7,7 @@ export default async function (el, _, { setSub }) {
   async function load() {
     setQs({ from, to });
     const cfg = state.meta.branch.einvoice;
-    const rows = await api(`/einvoice/list?from=${from}&to=${to}`);
+    const [rows, pf] = await Promise.all([api(`/einvoice/list?from=${from}&to=${to}`), api('/einvoice/preflight')]);
     const pending = rows.filter((r) => r.status === 'issued' && r.einv_status !== 'submitted');
     setSub(`${rows.length} فاتورة · ${pending.length} لم تُرسل`);
     el.innerHTML = String(html`
@@ -26,6 +26,9 @@ export default async function (el, _, { setSub }) {
         <div class="card pad"><div class="xs muted">بانتظار الإرسال</div><div class="b" style="font-size:28px">${pending.length}</div>
           ${pending.length && cfg.enabled ? html`<button class="btn primary block mt-s" data-bulk>${icon('upload', 'sm')} إرسال الكل</button>` : ''}</div>
       </div>
+      <div class="card pad mb"><div class="row mb"><h3 style="margin:0;font-size:15px" class="grow">${icon('shield', 'sm')} جاهزية التشغيل الفعلي</h3><span class="badge ${pf.ready ? 'good' : 'warn'}">${pf.ready ? 'جاهز' : 'غير جاهز'}</span></div>
+        <div class="col small" style="gap:6px">${pf.checks.map((c) => html`<div class="row"><span class="${c.ok ? 'c-good' : 'c-bad'}">${icon(c.ok ? 'check' : 'x', 'sm')}</span><span class="grow">${c.label}</span>${c.fix ? html`<span class="xs muted">${c.fix}</span>` : ''}</div>`)}</div>
+        <div class="xs muted mt">خطوات التشغيل: (1) أكمل كل البنود أعلاه. (2) فعّل الإرسال "يدوي" وأرسل فاتورة واحدة صغيرة وتأكد أنها ظهرت في بوابة جوفوترة. (3) بعدها حوّل الوضع إلى "تلقائي". النظام لا يرسل أي فاتورة قبل التفعيل.</div></div>
       <div class="card pad mb">${rangePicker(from, to)}</div>
       <div class="card">${table([
         { label: 'الفاتورة', render: (r) => html`<a href="#/job/${r.id}" class="num b">${r.number}</a>` }, { label: 'التاريخ', render: (r) => html`<span class="small muted">${fdt(r.issued_at)}</span>` },

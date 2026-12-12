@@ -1,0 +1,13 @@
+# Alternative to systemd: docker compose up -d   (Caddy in front for HTTPS)
+services:
+  alrashed:
+    build: ..
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://rashed.example.com
+    volumes:
+      - alrashed-data:/app/data
+    ports:
+      - "127.0.0.1:4100:4100"
+volumes:
+  alrashed-data:

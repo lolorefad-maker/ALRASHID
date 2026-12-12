@@ -260,7 +260,46 @@ db.exec(`CREATE TABLE IF NOT EXISTS station_stays (
 );
 CREATE INDEX IF NOT EXISTS ix_stays_day ON station_stays(branch_id, dept, entered_at);
 CREATE INDEX IF NOT EXISTS ix_stays_visit ON station_stays(visit_id);`);
-for (const [t, c, def] of [['camera_devices', 'zone', "TEXT DEFAULT 'gate'"], ['camera_events', 'zone', "TEXT DEFAULT 'gate'"], ['camera_events', 'read_plate', 'TEXT'], ['external_sales', 'credit', 'REAL DEFAULT 0'], ['external_sales', 'collected', 'REAL DEFAULT 0']]) {
+db.exec(`
+CREATE TABLE IF NOT EXISTS password_resets (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, secret_hash TEXT NOT NULL,
+  expires_at TEXT NOT NULL, used_at TEXT, tries INTEGER DEFAULT 0, created_by INTEGER, created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY, branch_id INTEGER, customer_id INTEGER, phone TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL,
+  status TEXT DEFAULT 'queued', provider TEXT, error TEXT, attempts INTEGER DEFAULT 0, ref_type TEXT, ref_id INTEGER,
+  created_by INTEGER, created_at TEXT DEFAULT (datetime('now','localtime')), sent_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_msg_status ON messages(status, created_at);
+CREATE INDEX IF NOT EXISTS ix_msg_ref ON messages(kind, ref_type, ref_id);
+CREATE TABLE IF NOT EXISTS appointments (
+  id INTEGER PRIMARY KEY, branch_id INTEGER NOT NULL REFERENCES branches(id), customer_id INTEGER, name TEXT NOT NULL, phone TEXT NOT NULL, plate TEXT,
+  dept TEXT NOT NULL, service_id INTEGER, start_at TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 30, status TEXT DEFAULT 'booked',
+  source TEXT DEFAULT 'staff', notes TEXT, visit_id INTEGER, token TEXT, reminded_at TEXT, created_by INTEGER, created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_appt_day ON appointments(branch_id, start_at);
+CREATE TABLE IF NOT EXISTS sub_plans (
+  id INTEGER PRIMARY KEY, branch_id INTEGER NOT NULL REFERENCES branches(id), name TEXT NOT NULL, price REAL NOT NULL, days INTEGER NOT NULL DEFAULT 30,
+  washes INTEGER, dept TEXT NOT NULL DEFAULT 'wash', active INTEGER DEFAULT 1, created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id INTEGER PRIMARY KEY, branch_id INTEGER NOT NULL REFERENCES branches(id), plan_id INTEGER NOT NULL REFERENCES sub_plans(id), customer_id INTEGER REFERENCES customers(id),
+  plate TEXT NOT NULL, dept TEXT NOT NULL DEFAULT 'wash', start_date TEXT NOT NULL, end_date TEXT NOT NULL, washes_total INTEGER, washes_used INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'active', invoice_id INTEGER, notified_at TEXT, created_by INTEGER, created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_sub_plate ON subscriptions(branch_id, plate, status);
+CREATE TABLE IF NOT EXISTS sub_uses (
+  id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL REFERENCES subscriptions(id), invoice_id INTEGER NOT NULL, line_id INTEGER NOT NULL UNIQUE,
+  amount REAL DEFAULT 0, used_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS loyalty_moves (
+  id INTEGER PRIMARY KEY, branch_id INTEGER NOT NULL, customer_id INTEGER NOT NULL REFERENCES customers(id), points INTEGER NOT NULL, kind TEXT NOT NULL,
+  invoice_id INTEGER, note TEXT, created_by INTEGER, created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_loyal_cust ON loyalty_moves(customer_id);
+CREATE TABLE IF NOT EXISTS offline_ops (op_id TEXT PRIMARY KEY, user_id INTEGER, kind TEXT, result TEXT, created_at TEXT DEFAULT (datetime('now','localtime')));
+`);
+for (const [t, c, def] of [['camera_devices', 'zone', "TEXT DEFAULT 'gate'"], ['camera_events', 'zone', "TEXT DEFAULT 'gate'"], ['camera_events', 'read_plate', 'TEXT'], ['external_sales', 'credit', 'REAL DEFAULT 0'], ['external_sales', 'collected', 'REAL DEFAULT 0'], ['users', 'phone', 'TEXT'], ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER DEFAULT 0'], ['users', 'totp_last_step', 'INTEGER DEFAULT 0'], ['users', 'recovery_codes', 'TEXT'], ['customers', 'no_messages', 'INTEGER DEFAULT 0'], ['invoices', 'public_token', 'TEXT'], ['invoices', 'points_discount', 'REAL DEFAULT 0'], ['invoices', 'points_used', 'INTEGER DEFAULT 0'], ['invoices', 'offline_ref', 'TEXT'], ['visits', 'offline_ref', 'TEXT']]) {
   if (!db.prepare(`PRAGMA table_info(${t})`).all().some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
 }
 

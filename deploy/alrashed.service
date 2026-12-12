@@ -1,0 +1,21 @@
+# /etc/systemd/system/alrashed.service — starts on boot, restarts if it crashes
+[Unit]
+Description=Al-Rashed OS
+After=network-online.target
+
+[Service]
+Type=simple
+User=alrashed
+WorkingDirectory=/opt/alrashed-os
+Environment=NODE_ENV=production
+Environment=TZ=Asia/Amman
+Environment=PORT=4100
+Environment=TRUST_PROXY=1
+Environment=COOKIE_SECURE=1
+Environment=PUBLIC_URL=https://rashed.example.com
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

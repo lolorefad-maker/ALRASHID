@@ -8,6 +8,9 @@ export default async function (el, _, { setSub }) {
     can('users.manage') && ['users', 'المستخدمون والصلاحيات', 'users'],
     can('branches.manage') && ['branches', 'الفروع', 'building'],
     (can('einvoice.manage') || can('settings.manage')) && ['einvoice', 'جوفوترة (لهذا الفرع)', 'file'],
+    can('settings.manage') && ['messaging', 'رسائل العملاء', 'chat'],
+    can('settings.manage') && ['customers', 'المواعيد والولاء والشاشة', 'calendar'],
+    can('settings.manage') && ['security', 'الأمان والخصوصية', 'shield'],
     (can('settings.manage') || can('apikeys.manage')) && ['ai', 'الذكاء الاصطناعي و API', 'spark'],
   ].filter(Boolean);
   let tab = qs().tab && TABS.some((t) => t[0] === qs().tab) ? qs().tab : TABS[0][0];
@@ -45,6 +48,76 @@ export default async function (el, _, { setSub }) {
             <label class="field"><span>كل (كم)</span><input class="input" name="interval_km" value="${s.oil.interval_km}"></label><label class="field"><span>أو كل (يوم)</span><input class="input" name="interval_days" value="${s.oil.interval_days}"></label>
             <div class="full"><button class="btn primary">حفظ</button></div></form>
         </div></div>`);
+    } else if (tab === 'messaging') {
+      const M = s.messaging || {};
+      const K = { car_ready: 'السيارة جاهزة (عند انتهاء كل الخدمات)', receipt: 'رابط الفاتورة بعد الدفع', oil_reminder: 'تذكير تغيير الزيت (يومياً 10 صباحاً)', appointment: 'تأكيد الموعد', appointment_reminder: 'تذكير قبل الموعد بساعتين', subscription: 'قرب انتهاء الاشتراك' };
+      setSub('واتساب / SMS للعملاء');
+      el.innerHTML = String(html`${head}<div class="grid g2">
+        <form class="card pad form" data-key="messaging"><h3 style="margin:0;font-size:15px">${icon('chat', 'sm')} طريقة الإرسال</h3>
+          <label class="check"><input type="checkbox" name="enabled" ${M.enabled ? 'checked' : ''}> تفعيل الرسائل للعملاء</label>
+          <div class="field"><span>المزوّد</span><div class="col" style="gap:6px">
+            <label class="check"><input type="radio" name="provider" value="link" ${M.provider === 'link' || !M.provider ? 'checked' : ''}> <b>واتساب بضغطة</b> — بدون أي حساب: الرسالة تجهز والكاشير يضغط "إرسال" فتفتح في واتساب جاهزة</label>
+            <label class="check"><input type="radio" name="provider" value="whatsapp_cloud" ${M.provider === 'whatsapp_cloud' ? 'checked' : ''}> <b>WhatsApp Business API</b> (Meta) — إرسال تلقائي كامل من رقم المركز</label>
+            <label class="check"><input type="radio" name="provider" value="sms_http" ${M.provider === 'sms_http' ? 'checked' : ''}> <b>SMS</b> عبر أي شركة رسائل لديها API</label></div></div>
+          <label class="field"><span>رابط النظام العام (يظهر في رسائل الفواتير والحجز)</span><input class="input ltr" name="public_url" value="${M.public_url || ''}" placeholder="https://rashed.example.com"><small>بعد نشر النظام على الإنترنت</small></label>
+          <h4 style="margin:6px 0 0;font-size:13px">WhatsApp Business API</h4>
+          <label class="field"><span>Phone number ID</span><input class="input ltr" name="wa_phone_id" value="${M.wa_phone_id || ''}"></label>
+          <label class="field"><span>Access token</span><input class="input ltr" type="password" name="wa_token" placeholder="${M.wa_token_set ? M.wa_token + ' (محفوظ)' : ''}" autocomplete="new-password"></label>
+          <h4 style="margin:6px 0 0;font-size:13px">SMS</h4>
+          <label class="field"><span>رابط الإرسال</span><input class="input ltr" name="sms_url" value="${M.sms_url || ''}" placeholder="https://sms.example.jo/send?to={to}&text={text}&sender={sender}"><small>GET مع {to} {text} {sender}، أو رابط يستقبل POST بصيغة JSON</small></label>
+          <label class="field"><span>Token (اختياري)</span><input class="input ltr" type="password" name="sms_token" placeholder="${M.sms_token_set ? 'محفوظ' : ''}" autocomplete="new-password"></label>
+          <label class="field"><span>اسم المرسل</span><input class="input ltr" name="sms_sender" value="${M.sms_sender || ''}"></label>
+          <div><button class="btn primary">حفظ</button></div></form>
+        <form class="card pad form" data-key="messaging-auto"><h3 style="margin:0;font-size:15px">الرسائل التلقائية</h3>
+          ${Object.entries(K).map(([k, l]) => html`<label class="check"><input type="checkbox" data-auto="${k}" ${M.auto?.[k] !== false ? 'checked' : ''}> ${l}</label>`)}
+          <div class="xs muted">العميل الذي يطلب عدم مراسلته يُعلَّم من ملفه ولا تصله أي رسالة.</div>
+          <div><button class="btn primary">حفظ</button></div></form>
+      </div>`);
+    } else if (tab === 'customers') {
+      const B = s.booking || {}, L = s.loyalty || {};
+      const disp = await api('/display');
+      const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+      setSub('الحجز الإلكتروني، نقاط الولاء، شاشة صالة الانتظار');
+      el.innerHTML = String(html`${head}<div class="grid g2">
+        <form class="card pad form cols2" data-key="booking"><h3 class="full" style="margin:0;font-size:15px">${icon('calendar', 'sm')} المواعيد</h3>
+          <label class="check"><input type="checkbox" name="enabled" ${B.enabled ? 'checked' : ''}> تفعيل المواعيد</label>
+          <label class="check"><input type="checkbox" name="online" ${B.online ? 'checked' : ''}> الحجز الإلكتروني للعملاء</label>
+          <label class="field"><span>مدة الموعد (دقيقة)</span><input class="input" name="slot_minutes" value="${B.slot_minutes}" inputmode="numeric"></label>
+          <label class="field"><span>الحجز حتى (يوم مقدماً)</span><input class="input" name="days_ahead" value="${B.days_ahead}" inputmode="numeric"></label>
+          <div class="field full"><span>عدد السيارات في نفس الوقت لكل قسم (0 = لا يقبل مواعيد)</span><div class="row wrap">${state.meta.departments.map((d) => html`<label class="field" style="width:110px"><span class="xs">${d.name}</span><input class="input" data-cap="${d.code}" value="${B.capacity?.[d.code] ?? 1}" inputmode="numeric"></label>`)}</div></div>
+          <div class="field full"><span>أيام العطلة</span><div class="row wrap">${DAYS.map((n, i) => html`<label class="check"><input type="checkbox" data-closed="${i}" ${(B.closed_days || []).includes(i) ? 'checked' : ''}> ${n}</label>`)}</div></div>
+          <div class="full xs muted">ساعات العمل من إعدادات المنشأة (${s.hours.open} — ${s.hours.close}).</div>
+          <div class="full"><button class="btn primary">حفظ</button></div></form>
+        <div class="col">
+          <form class="card pad form cols2" data-key="loyalty"><h3 class="full" style="margin:0;font-size:15px">${icon('gift', 'sm')} نقاط الولاء</h3>
+            <label class="check full"><input type="checkbox" name="enabled" ${L.enabled ? 'checked' : ''}> تفعيل النقاط</label>
+            <label class="field"><span>نقاط لكل دينار</span><input class="input" name="earn_per_jod" value="${L.earn_per_jod}" inputmode="decimal"></label>
+            <label class="field"><span>قيمة النقطة (د.أ)</span><input class="input" name="point_value" value="${L.point_value}" inputmode="decimal"></label>
+            <label class="field"><span>أقل عدد للاستبدال</span><input class="input" name="min_redeem" value="${L.min_redeem}" inputmode="numeric"></label>
+            <div class="full xs muted">مثال: 1 نقطة/دينار وقيمة 0.01 = خصم 1% من المشتريات.</div>
+            <div class="full"><button class="btn primary">حفظ</button></div></form>
+          <div class="card pad"><h3 style="margin:0 0 8px;font-size:15px">${icon('tv', 'sm')} شاشة صالة الانتظار</h3>
+            <div class="small muted mb">افتح الرابط على تلفزيون الصالة (Smart TV أو Chromecast): يظهر كل سيارة ومرحلتها (بالانتظار، في المغسلة منذ X دقيقة، جاهزة). أرقام اللوحات تظهر جزئياً.</div>
+            ${disp.path ? html`<input class="input ltr" readonly value="${location.origin + disp.path}" onclick="this.select()"><div class="row mt"><a class="btn sm" href="${disp.path}" target="_blank">فتح الشاشة</a><button class="btn sm ghost" data-newscreen>رابط جديد (يُبطل القديم)</button></div>`
+              : html`<button class="btn primary" data-newscreen>إنشاء رابط الشاشة</button>`}</div>
+        </div></div>`);
+    } else if (tab === 'security') {
+      const S = s.security || {}, P = s.privacy || {};
+      const users = await api('/users');
+      setSub('التحقق بخطوتين، الاحتفاظ بصور الكاميرات');
+      el.innerHTML = String(html`${head}<div class="grid g2">
+        <form class="card pad form" data-key="security"><h3 style="margin:0;font-size:15px">${icon('shield', 'sm')} التحقق بخطوتين (2FA)</h3>
+          <div class="small muted">رمز من تطبيق على الموبايل مع كلمة المرور — حتى لو سُرقت كلمة المرور لا يدخل أحد. فعّله لحسابك من "حسابي" (أيقونة المفتاح أسفل القائمة).</div>
+          <div class="field"><span>إلزامي لهذه الأدوار</span><div class="row wrap">${Object.entries({ owner: 'المالك', manager: 'المدير العام', accountant: 'المحاسب', dept_manager: 'مدير قسم', cashier: 'كاشير', worker: 'عامل' }).map(([k, v]) => html`<label class="check"><input type="checkbox" data-role2fa="${k}" ${(S.require_2fa_roles || []).includes(k) ? 'checked' : ''}> ${v}</label>`)}</div>
+            <small>من لم يفعّله يُطلب منه التفعيل عند دخوله ولا يستطيع استخدام النظام قبله.</small></div>
+          <div class="small">${users.filter((u) => u.active).map((u) => html`<span class="badge ${u.totp_enabled ? 'good' : ''}" style="margin:2px">${u.name} ${u.totp_enabled ? '✓' : '✗'}</span>`)}</div>
+          <div><button class="btn primary">حفظ</button></div></form>
+        <form class="card pad form" data-key="privacy"><h3 style="margin:0;font-size:15px">${icon('camera', 'sm')} خصوصية الكاميرات</h3>
+          <label class="field"><span>حذف صور اللوحات بعد (يوم)</span><input class="input" name="snapshot_days" value="${P.snapshot_days}" inputmode="numeric"><small>يتم الحذف تلقائياً كل ليلة الساعة 3</small></label>
+          <label class="field"><span>حذف سجلات القراءات بعد (يوم)</span><input class="input" name="event_days" value="${P.event_days}" inputmode="numeric"></label>
+          <label class="field"><span>نص اللافتة للعملاء</span><textarea class="input" name="notice" rows="3">${P.notice || ''}</textarea><small>يظهر في صفحة الحجز وشاشة الانتظار — اطبعه وعلّقه عند المدخل</small></label>
+          <div class="row"><button class="btn primary">حفظ</button><button type="button" class="btn ghost" data-purge>احذف الصور القديمة الآن</button></div></form>
+      </div>`);
     } else if (tab === 'services') {
       const rows = await api('/services?all=1');
       setSub(`${rows.length} خدمة — تغيير السعر يُسجل في سجل التدقيق`);
@@ -65,6 +138,7 @@ export default async function (el, _, { setSub }) {
           { label: 'الفروع', render: (r) => (r.branches?.length ? r.branches.map((b) => html`<span class="badge">${state.meta.branches.find((x) => x.id === b)?.short_name || '#' + b}</span> `) : html`<span class="badge gold">كل الفروع</span>`) },
           { label: 'الأقسام', render: (r) => (r.depts.length ? r.depts.map(deptChip) : html`<span class="faint small">كل الأقسام</span>`) },
           { label: 'آخر دخول', render: (r) => html`<span class="small muted">${fdt(r.last_login_at)}</span>` },
+          { label: 'خطوتين', render: (r) => (r.totp_enabled ? html`<span class="badge good">${icon('shield', 'sm')}</span>` : html`<span class="faint">—</span>`) },
           { label: 'الحالة', render: (r) => html`<span class="badge ${r.active ? 'good' : 'bad'}">${r.active ? 'فعّال' : 'معطّل'}</span>` },
         ], users, { onRow: true })}</div>
         <div class="card mt"><div class="card-h"><h3>مصفوفة الصلاحيات</h3><span class="sub">صلاحيات منفصلة للعمال والمدراء</span></div>
@@ -141,12 +215,28 @@ export default async function (el, _, { setSub }) {
         <label class="field"><span>الاسم</span><input class="input" name="name" value="${u.name || ''}"></label>
         <label class="field"><span>اسم الدخول</span><input class="input" name="username" value="${u.username || ''}" dir="ltr" ${u.id ? 'disabled' : ''}></label>
         <label class="field"><span>الدور</span><select class="input" name="role">${roles.roles.filter((r) => r.code !== 'owner' || state.user.role === 'owner').map((r) => html`<option value="${r.code}" ${r.code === u.role ? 'selected' : ''}>${r.name}</option>`)}</select></label>
+        <label class="field"><span>الموبايل (لاستعادة كلمة المرور)</span><input class="input ltr" name="phone" value="${u.phone || ''}" placeholder="07XXXXXXXX"></label>
         <label class="field"><span>مرتبط بالموظف</span><select class="input" name="employee_id"><option value="">—</option>${emps.map((e) => html`<option value="${e.id}" ${e.id === u.employee_id ? 'selected' : ''}>${e.name}</option>`)}</select></label>
         ${state.meta.branches.length > 1 ? html`<div class="field full"><span>الفروع المسموحة (اتركها فارغة = كل الفروع)</span><div class="row wrap">${state.meta.branches.map((b) => html`<label class="check"><input type="checkbox" data-br="${b.id}" ${u.branches?.includes(b.id) ? 'checked' : ''}> ${b.name}</label>`)}</div></div>` : ''}
         <div class="field full"><span>الأقسام المسموحة (اتركها فارغة = كل الأقسام)</span><div class="row wrap">${state.meta.allDepartments.map((d) => html`<label class="check"><input type="checkbox" data-dep="${d.code}" ${u.depts?.includes(d.code) ? 'checked' : ''}> ${d.name}</label>`)}</div></div>
         <label class="field"><span>${u.id ? 'كلمة مرور جديدة (اختياري)' : 'كلمة المرور'}</span><input class="input" type="password" name="password" autocomplete="new-password" dir="ltr"><small>8 أحرف على الأقل — يُطلب تغييرها عند أول دخول</small></label>
-        ${u.id ? html`<label class="check" style="align-self:end"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> الحساب فعّال</label>` : ''}</form>`,
+        ${u.id ? html`<label class="check" style="align-self:end"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> الحساب فعّال</label>` : ''}</form>
+        ${u.id ? html`<div class="row wrap mt"><button class="btn sm" data-rlink>${icon('key', 'sm')} رابط إعادة تعيين كلمة المرور</button>
+          ${u.totp_enabled && state.user.role === 'owner' ? html`<button class="btn sm ghost" data-r2fa>إلغاء التحقق بخطوتين (فقد موبايله)</button>` : ''}</div><div id="rl"></div>` : ''}`,
       footer: html`<button class="btn primary" data-save>حفظ</button><button class="btn ghost" data-close>إلغاء</button>`,
+    });
+    on(m.el, 'click', '[data-rlink]', async () => {
+      try {
+        const r = await api(`/users/${u.id}/reset-link`, { method: 'POST' });
+        const url = location.origin + r.path;
+        $('#rl', m.el).innerHTML = String(html`<div class="small muted mt">أرسله للموظف — يعمل مرة واحدة خلال ${r.expires_hours} ساعة:</div><input class="input ltr" readonly value="${url}" onclick="this.select()">
+          ${r.phone ? html`<a class="btn sm good mt" target="_blank" rel="noopener" href="https://wa.me/${r.phone}?text=${encodeURIComponent('رابط تعيين كلمة مرور جديدة لنظام الراشد (صالح 24 ساعة): ' + url)}">${icon('chat', 'sm')} إرسال عبر واتساب</a>` : ''}`);
+      } catch (err) { errToast(err); }
+    });
+    on(m.el, 'click', '[data-r2fa]', async () => {
+      const reason = await confirmBox(`إلغاء التحقق بخطوتين لـ ${u.name}؟ سيحتاج لتفعيله من جديد.`, { reason: true, danger: true });
+      if (!reason) return;
+      try { await api(`/users/${u.id}/reset-2fa`, { method: 'POST', body: { reason } }); toast('تم'); m.close(); load(); } catch (err) { errToast(err); }
     });
     on(m.el, 'click', '[data-save]', async () => {
       const f = formData($('#uf', m.el));
@@ -172,11 +262,19 @@ export default async function (el, _, { setSub }) {
       if (key === 'alerts') { const open = f.open; delete f.open; await api('/settings/hours', { method: 'PUT', body: { value: { open } } }); }
       if (key === 'tax') f.rate = Number(f.rate);
       if (key === 'invoice') f.next_seq = Number(f.next_seq);
+      if (key === 'messaging') { for (const k of ['wa_token', 'sms_token']) if (!f[k]) delete f[k]; }
+      if (key === 'messaging-auto') { await save('messaging', { auto: Object.fromEntries($$('[data-auto]', form).map((c) => [c.dataset.auto, c.checked])) }); return load(); }
+      if (key === 'booking') { f.slot_minutes = Number(f.slot_minutes); f.days_ahead = Number(f.days_ahead); f.capacity = Object.fromEntries($$('[data-cap]', form).map((c) => [c.dataset.cap, Number(c.value) || 0])); f.closed_days = $$('[data-closed]', form).filter((c) => c.checked).map((c) => Number(c.dataset.closed)); }
+      if (key === 'loyalty') { f.earn_per_jod = Number(f.earn_per_jod); f.point_value = Number(f.point_value); f.min_redeem = Number(f.min_redeem); }
+      if (key === 'security') { f.require_2fa_roles = $$('[data-role2fa]', form).filter((c) => c.checked).map((c) => c.dataset.role2fa); if (f.require_2fa_roles.includes(state.user.role) && !state.user.totp_enabled && !(await confirmBox('فعّل التحقق بخطوتين لحسابك أولاً، وإلا سيطلب منك النظام تفعيله فوراً. متابعة؟'))) return; }
+      if (key === 'privacy') { f.snapshot_days = Number(f.snapshot_days); f.event_days = Number(f.event_days); }
       await save(key, f);
       load();
     } catch (err) { errToast(err); }
   });
   on(el, 'click', '[data-new-svc]', () => svcModal());
+  on(el, 'click', '[data-newscreen]', async () => { try { await api('/display', { method: 'POST' }); load(); } catch (err) { errToast(err); } });
+  on(el, 'click', '[data-purge]', async () => { try { const r = await api('/cameras/purge', { method: 'POST' }); toast(`حُذفت ${r.files} صورة`); } catch (err) { errToast(err); } });
   on(el, 'click', '[data-new-branch]', () => branchModal());
   on(el, 'click', '[data-edit-branch]', (e, b) => branchModal(el._branches.find((x) => x.id == b.dataset.editBranch)));
   function branchModal(b = null) {

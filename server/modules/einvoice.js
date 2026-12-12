@@ -35,7 +35,35 @@ export async function autoSubmit(invoiceId) {
   try { await submit(invoiceId, { user: null, ip: 'auto' }); } catch (e) { console.warn('[jofotara] auto submit failed', invoiceId, e.message); }
 }
 
+/** everything that must be true before the first real submission — checked without sending anything */
+export function preflight(branchId) {
+  const cfg = branchEinvoice(branchId);
+  const b = one('SELECT * FROM branches WHERE id = ?', [branchId]);
+  const checks = [];
+  const add = (ok, label, fix) => checks.push({ ok: !!ok, label, fix: ok ? null : fix });
+  add(/^\d{6,12}$/.test(b.tax_number || ''), 'الرقم الضريبي للفرع', 'أدخل الرقم الضريبي من شهادة التسجيل (الإعدادات ← الفروع)');
+  add(b.name && b.name.length > 2, 'اسم المنشأة كما في السجل', 'أدخل الاسم التجاري');
+  add(cfg.income_source_sequence, 'تسلسل مصدر الدخل', 'من بوابة جوفوترة: الملف الشخصي ← تسلسل مصدر الدخل');
+  add(cfg.client_id && cfg.secret_key, 'Client ID و Secret Key', 'من بوابة جوفوترة: ربط الأنظمة ← إنشاء مفتاح (يُدخلها صاحب المنشأة بنفسه)');
+  add(/^https:\/\/backend\.jofotara\.gov\.jo\//.test(cfg.endpoint || ''), 'عنوان الخدمة الرسمي', 'يجب أن يكون https://backend.jofotara.gov.jo/core/invoices/');
+  add(['1', '2', '3'].includes(String(cfg.taxpayer_type)), 'نوع المكلف (دخل / مبيعات عامة / خاصة)', 'اختر نوع التسجيل الضريبي');
+  add(new Date().getTimezoneOffset() === -180, 'توقيت الخادم = عمّان', 'اضبط TZ=Asia/Amman على الخادم (تواريخ الفواتير)');
+  // build the XML of the latest invoice locally and make sure its totals match the invoice exactly
+  const last = one(`SELECT id FROM invoices WHERE branch_id = ? AND status = 'issued' ORDER BY issued_at DESC LIMIT 1`, [branchId]);
+  if (last) {
+    try {
+      const inv = getInvoice(last.id);
+      const { totals } = buildInvoiceXML(inv, { icv: inv.einv_icv || 1, uuid: inv.einv_uuid || undefined });
+      add(Math.abs(totals.payable - inv.total) < 0.001, `ملف XML لآخر فاتورة (${inv.number}) يطابق مبلغها`, `فرق ${(totals.payable - inv.total).toFixed(3)} د.أ — راجع الخصومات`);
+    } catch (e) { add(false, 'توليد ملف XML', e.message); }
+  }
+  const pending = one(`SELECT COUNT(*) n FROM invoices WHERE branch_id = ? AND status = 'issued' AND COALESCE(einv_status,'') != 'submitted'`, [branchId]).n;
+  return { ready: checks.every((c) => c.ok), enabled: !!cfg.enabled, mode: cfg.mode, checks, pending };
+}
+
 export default (r) => {
+  r.get('/api/einvoice/preflight', perm('einvoice.manage'), (ctx) => preflight(ctx.branch));
+
   r.get('/api/einvoice/list', perm('einvoice.manage'), (ctx) => {
     const { fromTs, toTs } = dateRange(ctx.query, 30);
     return all(

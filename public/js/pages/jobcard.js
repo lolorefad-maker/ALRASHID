@@ -42,8 +42,9 @@ export default async function (el, [id], { setTitle, setSub }) {
           </div>
         </div>
 
+        ${inv.subscription ? html`<div class="alert alert-info"><span class="ic-box">${icon('gift', 'sm')}</span><div class="grow small"><b>السيارة مشتركة: ${inv.subscription.plan_name}</b> — حتى ${fdate(inv.subscription.end_date)}${inv.subscription.remaining != null ? ` · باقي ${inv.subscription.remaining} غسلة` : ' · غير محدود'}. اضغط "من الاشتراك" على خدمة الغسيل لتصبح مجانية.</div></div>` : ''}
         ${draft && can('invoices.create') ? html`<div class="card pad">
-          <div class="row mb wrap"><h3 style="margin:0;font-size:15px" class="grow">إضافة خدمة من قسم</h3>
+          <div class="row mb wrap"><h3 style="margin:0;font-size:15px;white-space:nowrap" class="grow">إضافة خدمة من قسم</h3>
             <label class="search" style="width:260px">${icon('barcode', 'sm')}<input id="jbc" data-scan placeholder="امسح باركود منتج لإضافته"></label>
             ${cameraScanSupported() ? html`<button class="btn icon" data-jcam title="مسح بالكاميرا">${icon('camera', 'sm')}</button>` : ''}</div>
           <div class="dept-pick">${state.meta.departments.filter((d) => canDept(d.code)).map((d) => html`<button data-add="${d.code}" style="--dc:${d.color}"><span class="ic-box">${icon(DEPT_ICON[d.code] || 'box', 'lg')}</span>${d.name}</button>`)}</div>
@@ -58,7 +59,8 @@ export default async function (el, [id], { setTitle, setSub }) {
               ${g.lines.map((l) => html`<div class="line">
                 <div>
                   <div class="row wrap" style="gap:6px"><b>${l.description}</b>${l.kind === 'item' ? html`<span class="badge">منتج</span>` : l.kind === 'labor' ? html`<span class="badge">أجرة</span>` : ''}
-                    ${l.meta?.warranty_until ? html`<span class="badge good">كفالة حتى ${fdate(l.meta.warranty_until)}</span>` : ''}</div>
+                    ${l.meta?.warranty_until ? html`<span class="badge good">كفالة حتى ${fdate(l.meta.warranty_until)}</span>` : ''}
+                    ${(inv.sub_lines || []).includes(l.id) ? html`<span class="badge good">${icon('gift', 'sm')} من الاشتراك</span>` : ''}</div>
                   <div class="small muted">${qty(l.qty)} ${l.item_unit || (l.kind === 'item' ? '' : '×')} × ${money(l.unit_price, 3)}${l.discount ? ` − خصم ${money(l.discount)}` : ''}
                     ${l.worker_name ? html` · ${icon('wrench', 'sm')} ${l.worker_name}` : ''}
                     ${l.started_at && !l.finished_at ? html` · <span class="c-good"><i class="pulse" style="display:inline-block"></i> بدأ ${ftime(l.started_at)}</span>` : ''}
@@ -70,6 +72,8 @@ export default async function (el, [id], { setTitle, setSub }) {
                 <div class="col" style="align-items:flex-end;gap:6px">
                   <b class="num">${money(l.line_total)}</b>
                   ${draft && canDept(l.dept) ? html`<div class="row" style="gap:4px">
+                    ${l.kind === 'service' && (inv.sub_lines || []).includes(l.id) ? html`<button class="btn xs ghost" data-unsub="${l.id}" title="إرجاع الغسلة للاشتراك">إلغاء التغطية</button>`
+                      : l.kind === 'service' && inv.subscription && l.dept === inv.subscription.dept ? html`<button class="btn xs good" data-sub="${l.id}">${icon('gift', 'sm')} من الاشتراك</button>` : ''}
                     ${l.kind === 'service' && !l.finished_at ? (l.started_at ? html`<button class="btn xs good" data-finish="${l.id}">${icon('check', 'sm')} إنهاء</button>` : html`<button class="btn xs" data-start="${l.id}">${icon('play', 'sm')} بدء</button>`) : ''}
                     <button class="btn xs ghost" data-edit="${l.id}" title="تعديل">${icon('edit', 'sm')}</button>
                     <button class="btn xs ghost" data-del="${l.id}" title="حذف">${icon('trash', 'sm')}</button></div>` : ''}
@@ -87,6 +91,9 @@ export default async function (el, [id], { setTitle, setSub }) {
           <div class="col mt" style="gap:8px">
             <div class="row"><span class="grow muted">المجموع</span><span class="num">${money(inv.subtotal, 3)}</span></div>
             ${inv.discount ? html`<div class="row"><span class="grow muted">خصم</span><span class="num c-bad">− ${money(inv.discount, 3)}</span></div>` : ''}
+            ${inv.points_discount ? html`<div class="row"><span class="grow muted">${icon('gift', 'sm')} نقاط الولاء (${inv.points_used} نقطة)</span><span class="num c-bad">− ${money(inv.points_discount, 3)}</span>${draft ? html`<button class="btn xs ghost" data-act="points0" title="إلغاء">${icon('x', 'sm')}</button>` : ''}</div>` : ''}
+            ${inv.points_balance != null && state.meta.settings.loyalty?.enabled ? html`<div class="row xs"><span class="grow muted">رصيد نقاط العميل</span><b class="num">${inv.points_balance}</b>
+              ${draft && !inv.points_used && inv.points_balance >= (state.meta.settings.loyalty.min_redeem || 100) ? html`<button class="btn xs" data-act="points">استبدال</button>` : ''}</div>` : ''}
             <div class="row"><span class="grow muted">ضريبة المبيعات ${state.meta.settings.tax.rate}% ${state.meta.settings.tax.prices_include_tax ? '(ضمن السعر)' : ''}</span><span class="num">${money(inv.tax, 3)}</span></div>
             <div class="hr" style="margin:4px 0"></div>
             <div class="row"><b class="grow" style="font-size:16px">الإجمالي</b><b class="num" style="font-size:24px">${money(inv.total, 3)}</b><small class="muted">د.أ</small></div>
@@ -104,6 +111,8 @@ export default async function (el, [id], { setTitle, setSub }) {
             ${draft && can('invoices.discount') && inv.lines.length ? html`<button class="btn block" data-act="discount">${icon('tag', 'sm')} خصم على الفاتورة</button>` : ''}
             ${inv.status === 'issued' && inv.balance > 0.0005 && (can('invoices.issue') || can('finance.manage')) ? html`<button class="btn good block" data-act="pay">${icon('cash', 'sm')} قبض دفعة</button>` : ''}
             ${inv.status !== 'draft' ? html`<button class="btn block" data-act="print">${icon('print', 'sm')} طباعة الفاتورة</button>` : ''}
+            ${inv.visit_id && inv.status !== 'void' && !inv.exited_at && inv.customer_phone ? html`<button class="btn block" data-act="ready">${icon('chat', 'sm')} أبلغ العميل: السيارة جاهزة</button>` : ''}
+            ${inv.status === 'issued' && inv.customer_phone ? html`<button class="btn block" data-act="receipt">${icon('chat', 'sm')} أرسل رابط الفاتورة للعميل</button>` : ''}
             ${inv.status === 'issued' && can('invoices.void') ? html`<button class="btn danger block" data-act="void">${icon('x', 'sm')} إلغاء الفاتورة</button>` : ''}
             ${draft && can('invoices.create') ? html`<button class="btn ghost block small" data-act="cancel">${icon('trash', 'sm')} إلغاء أمر العمل</button>` : ''}
             ${inv.status !== 'draft' && inv.visit_id && !inv.exited_at && can('visits.manage') ? html`<button class="btn block" data-act="exit">${icon('logout', 'sm')} تسجيل خروج السيارة</button>` : ''}
@@ -159,6 +168,9 @@ export default async function (el, [id], { setTitle, setSub }) {
     if (!(await confirmBox(`حذف "${l.description}" من أمر العمل؟ (يُسجل في سجل التدقيق)`, { danger: true, ok: 'حذف' }))) return;
     try { inv = await api(`/invoices/${id}/lines/${l.id}`, { method: 'DELETE' }); render(); } catch (err) { errToast(err); }
   });
+  on(el, 'click', '[data-sub],[data-unsub]', async (e, b) => {
+    try { inv = await api(`/subscriptions/${b.dataset.sub ? 'use' : 'unuse'}`, { method: 'POST', body: { invoice_id: id, line_id: Number(b.dataset.sub || b.dataset.unsub) } }); render(); } catch (err) { errToast(err); }
+  });
   on(el, 'click', '[data-edit]', (e, b) => editLine(inv.lines.find((x) => x.id == b.dataset.edit)));
   on(el, 'click', '[data-act]', async (e, b) => {
     const a = b.dataset.act;
@@ -167,6 +179,20 @@ export default async function (el, [id], { setTitle, setSub }) {
     if (a === 'pay') payModal();
     if (a === 'print') printReceipt(inv);
     if (a === 'customer') customerModal();
+    if (a === 'ready' || a === 'receipt') {
+      try { const r = await api(`/invoices/${id}/${a === 'ready' ? 'notify-ready' : 'send-receipt'}`, { method: 'POST' }); toast(state.meta.settings.messaging?.provider === 'link' ? 'الرسالة جاهزة في "رسائل العملاء" — اضغط إرسال' : 'تم إرسال الرسالة'); } catch (err) { errToast(err); }
+    }
+    if (a === 'points' || a === 'points0') {
+      let pts = 0;
+      if (a === 'points') {
+        const L = state.meta.settings.loyalty;
+        const max = Math.min(inv.points_balance, Math.floor((inv.subtotal - (inv.discount || 0)) / L.point_value));
+        const v = await confirmBox(`رصيد العميل ${inv.points_balance} نقطة (النقطة = ${L.point_value} د.أ). كم نقطة يستبدل؟ (حتى ${max})`, { reason: true, ok: 'استبدال', placeholder: String(max), title: 'نقاط الولاء' });
+        if (!v) return;
+        pts = Number(String(v).replace(/[^\d]/g, '')) || 0;
+      }
+      try { inv = await api(`/invoices/${id}/points`, { method: 'POST', body: { points: pts } }); render(); } catch (err) { errToast(err); }
+    }
     if (a === 'void') {
       const reason = await confirmBox(`سيتم إلغاء الفاتورة ${inv.number} بقيمة ${money(inv.total, 3)} د.أ وإرجاع المنتجات للمخزون. لا يمكن التراجع، ويُسجل الإلغاء باسمك في سجل التدقيق.`, { title: 'إلغاء الفاتورة', danger: true, ok: 'تأكيد الإلغاء', reason: true, placeholder: 'سبب الإلغاء (إلزامي)' });
       if (!reason) return;
@@ -403,7 +429,7 @@ export function printReceipt(inv, ask = false) {
   const root = document.getElementById('print-root');
   let qr = '';
   try {
-    if (window.qrcode) {
+    if (window.qrcode && !inv.offline) {
       const data = inv.einv_qr || `${biz.name}|${biz.tax_number || ''}|${inv.number}|${inv.issued_at}|${inv.total}|${inv.tax}`;
       const q = window.qrcode(0, 'M'); q.addData(unescape(encodeURIComponent(data))); q.make();
       qr = q.createSvgTag({ cellSize: 3, margin: 0 });
@@ -414,7 +440,8 @@ export function printReceipt(inv, ask = false) {
     <div style="text-align:center">${biz.address || ''} ${biz.phone ? '— ' + biz.phone : ''}</div>
     ${biz.tax_number ? html`<div style="text-align:center">الرقم الضريبي: ${biz.tax_number}</div>` : ''}
     <div class="sep"></div>
-    <div style="text-align:center;font-weight:700">${inv.status === 'void' ? 'فاتورة ملغاة' : 'فاتورة ضريبية مبسطة'}</div>
+    <div style="text-align:center;font-weight:700">${inv.offline ? 'إيصال مؤقت — ليس فاتورة ضريبية' : inv.status === 'void' ? 'فاتورة ملغاة' : 'فاتورة ضريبية مبسطة'}</div>
+    ${inv.offline ? html`<div style="text-align:center;font-size:11px">سُجل بدون إنترنت. تصدر الفاتورة الضريبية عند رجوع الاتصال ويمكن طلبها من الكاشير.</div>` : ''}
     <table><tr><td>رقم الفاتورة</td><td style="text-align:left">${inv.number}</td></tr>
       <tr><td>التاريخ</td><td style="text-align:left">${(inv.issued_at || '').slice(0, 16)}</td></tr>
       <tr><td>اللوحة</td><td style="text-align:left">${inv.plate || ''}</td></tr>
@@ -424,7 +451,8 @@ export function printReceipt(inv, ask = false) {
     <div class="sep"></div>
     <table>
       ${inv.discount ? html`<tr><td>خصم</td><td style="text-align:left">-${money(inv.discount, 3)}</td></tr>` : ''}
-      <tr><td>ضريبة المبيعات ${tax.rate}%</td><td style="text-align:left">${money(inv.tax, 3)}</td></tr>
+      ${inv.points_discount ? html`<tr><td>خصم نقاط الولاء (${inv.points_used})</td><td style="text-align:left">-${money(inv.points_discount, 3)}</td></tr>` : ''}
+      ${inv.offline ? '' : html`<tr><td>ضريبة المبيعات ${tax.rate}%</td><td style="text-align:left">${money(inv.tax, 3)}</td></tr>`}
       <tr><td><b>الإجمالي</b></td><td style="text-align:left"><b>${money(inv.total, 3)} د.أ</b></td></tr>
       <tr><td>الدفع</td><td style="text-align:left">${PAY[inv.payment_method] || ''}</td></tr>
       ${inv.balance > 0.0005 ? html`<tr><td>المتبقي</td><td style="text-align:left">${money(inv.balance, 3)}</td></tr>` : ''}

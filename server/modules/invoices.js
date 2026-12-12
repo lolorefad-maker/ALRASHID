@@ -1,4 +1,6 @@
 import { staysForVisit } from '../lib/stations.js';
+import { loyaltyOnIssue, loyaltyOnVoid, releaseLine, releaseInvoice, activeSubscription, pointsBalance } from './loyalty.js';
+import { notifyReceipt, maybeCarReady } from '../lib/messaging.js';
 // Invoices / job cards: department lines, timing, issuing (stock-linked), payments, voiding (audited)
 import crypto from 'node:crypto';
 import { all, one, insert, update, run, tx, nowLocal, round3, parseJSON, getSetting, addDays, today } from '../core/db.js';
@@ -34,6 +36,9 @@ export function getInvoice(id, user) {
   inv.payments = all('SELECT p.*, u.name user_name FROM payments p LEFT JOIN users u ON u.id = p.user_id WHERE p.invoice_id = ? ORDER BY p.id', [id]);
   inv.balance = round3(inv.total - inv.paid);
   inv.stays = inv.visit_id ? staysForVisit(inv.visit_id) : [];
+  inv.subscription = inv.status === 'draft' && inv.plate ? activeSubscription(inv.branch_id, inv.plate, 'wash') : null;
+  inv.sub_lines = all('SELECT line_id FROM sub_uses WHERE invoice_id = ?', [id]).map((x) => x.line_id);
+  if (inv.customer_id) inv.points_balance = pointsBalance(inv.customer_id);
   if (user && !can(user, 'costs.view')) {
     delete inv.cost_total;
     for (const l of inv.lines) { delete l.unit_cost; delete l.cost_total; l.consumables.forEach((c) => delete c.unit_cost); }
@@ -55,7 +60,7 @@ export function recalc(invoiceId) {
   }
   const { rate, prices_include_tax } = getSetting('tax');
   const discount = round3(Math.min(inv.discount || 0, subtotal));
-  const net = subtotal - discount;
+  const net = subtotal - discount - Math.min(inv.points_discount || 0, subtotal - discount); // loyalty points are a discount too
   let total, tax;
   if (prices_include_tax) { total = net; tax = net - net / (1 + rate / 100); }
   else { tax = net * (rate / 100); total = net + tax; }
@@ -162,6 +167,7 @@ export function issueInvoice(id, b, ctx) {
     if (paidNow > 0)
       insert('payments', { branch_id: inv.branch_id, kind: 'issue', invoice_id: id, customer_id: fresh.customer_id, amount: paidNow, method: method === 'credit' ? b.paid_method || 'cash' : method, user_id: ctx.user.id, note: 'دفعة عند الإصدار' });
     if (inv.visit_id) run(`UPDATE visits SET status='invoiced' WHERE id = ?`, [inv.visit_id]);
+    loyaltyOnIssue(id, ctx.user.id); // points spent / earned — same transaction as the invoice
     return { number, total: fresh.total };
   });
   const inv = getInvoice(id, ctx.user);
@@ -170,6 +176,7 @@ export function issueInvoice(id, b, ctx) {
     summary: `إصدار فاتورة ${result.number} بقيمة ${result.total} د.أ (${inv.payment_method})${discPct > 0 ? ` — خصم ${discPct.toFixed(1)}%` : ''}`,
     after: { number: inv.number, total: inv.total, discount: inv.discount, method: inv.payment_method },
   });
+  try { notifyReceipt(id); } catch (e) { console.error('[messages]', e.message); } // receipt link to the customer's phone
   // auto e-invoice submission when configured
   import('./einvoice.js').then((m) => m.autoSubmit?.(id)).catch(() => {});
   return inv;
@@ -263,6 +270,7 @@ export default (r) => {
     else if (ctx.params.action === 'finish') {
       const start = l.started_at || now;
       update('invoice_lines', l.id, { started_at: start, finished_at: now, duration_min: round3(minutesBetween(start, now)) });
+      try { maybeCarReady(id); } catch (e) { console.error('[messages]', e.message); }
     } else throw bad('إجراء غير معروف');
     return getInvoice(id, ctx.user);
   });
@@ -274,7 +282,7 @@ export default (r) => {
     const l = one('SELECT * FROM invoice_lines WHERE id = ? AND invoice_id = ?', [ctx.params.lineId, id]);
     if (!l) throw notFound();
     if (!canDept(ctx.user, l.dept)) throw forbidden();
-    tx(() => { run('DELETE FROM invoice_lines WHERE id = ?', [l.id]); recalc(id); });
+    tx(() => { releaseLine(l.id); run('DELETE FROM invoice_lines WHERE id = ?', [l.id]); recalc(id); });
     audit(ctx, 'delete', 'invoice_line', l.id, { summary: `حذف بند من أمر العمل #${id}: ${l.description} (${l.line_total})`, before: l });
     return getInvoice(id, ctx.user);
   });
@@ -331,6 +339,7 @@ export default (r) => {
       if (before.paid > 0)
         insert('payments', { branch_id: before.branch_id, kind: 'refund', invoice_id: id, customer_id: before.customer_id, amount: -before.paid, method: before.payments[0]?.method || 'cash', user_id: ctx.user.id, note: 'استرداد بسبب إلغاء الفاتورة' });
       run(`UPDATE invoices SET status='void', void_reason=?, voided_by=?, voided_at=?, paid=0 WHERE id=?`, [reason, ctx.user.id, nowLocal(), id]);
+      loyaltyOnVoid(id, ctx.user.id);
     });
     audit(ctx, 'void', 'invoice', id, {
       summary: `إلغاء الفاتورة ${before.number} بقيمة ${before.total} د.أ`, reason,
@@ -348,6 +357,7 @@ export default (r) => {
     const reason = str(ctx.body?.reason || ctx.query.reason, 300);
     if (inv.lines.length && !reason) throw bad('اكتب سبب إلغاء أمر العمل');
     tx(() => {
+      releaseInvoice(id);
       run('DELETE FROM invoices WHERE id = ?', [id]);
       if (inv.visit_id) run(`UPDATE visits SET status='cancelled', exited_at=COALESCE(exited_at, ?) WHERE id = ?`, [nowLocal(), inv.visit_id]);
     });

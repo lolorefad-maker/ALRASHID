@@ -4,6 +4,7 @@
 //   direction 'both' → one camera over the bay: first read opens the stay, a later read closes it
 import { all, one, insert, update, run, nowLocal, round3 } from '../core/db.js';
 import { minutesBetween } from './util.js';
+import { maybeCarReady } from './messaging.js';
 
 export const REREAD_MIN = 2; // reads of the same car within 2 minutes are the same moment (camera fires several frames)
 
@@ -23,7 +24,8 @@ function syncLines(stay, phase) {
   const lines = all(`SELECT l.* FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id WHERE i.visit_id = ? AND i.status != 'void' AND l.dept = ? AND l.kind = 'service' ORDER BY l.id`, [stay.visit_id, stay.dept]);
   if (phase === 'in') { for (const l of lines) if (!l.started_at) update('invoice_lines', l.id, { started_at: stay.entered_at }); return; }
   const first = lines.find((l) => !l.finished_at); // the whole stay is the time of one job — not repeated on every service
-  if (first) { const start = first.started_at && first.started_at >= stay.entered_at ? first.started_at : stay.entered_at; update('invoice_lines', first.id, { started_at: start, finished_at: stay.exited_at, duration_min: round3(minutesBetween(start, stay.exited_at)) }); }
+  if (first) { setImmediate(() => { try { const inv = one('SELECT invoice_id FROM invoice_lines WHERE id = ?', [first.id]); if (inv) maybeCarReady(inv.invoice_id); } catch {} });
+    const start = first.started_at && first.started_at >= stay.entered_at ? first.started_at : stay.entered_at; update('invoice_lines', first.id, { started_at: start, finished_at: stay.exited_at, duration_min: round3(minutesBetween(start, stay.exited_at)) }); }
 }
 
 function close(stay, when, source, eventId) {

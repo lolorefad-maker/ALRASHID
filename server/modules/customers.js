@@ -107,7 +107,7 @@ export default (r) => {
     if (phone && one('SELECT id FROM customers WHERE phone = ? AND id != ? AND branch_id = ?', [phone, id, before.branch_id])) throw bad('رقم الهاتف مسجل لعميل آخر');
     update('customers', id, {
       name: b.name, phone, type: b.type, tax_number: b.tax_number, national_id: b.national_id, city: b.city,
-      credit_limit: b.credit_limit == null ? undefined : round3(num(b.credit_limit)), notes: b.notes,
+      credit_limit: b.credit_limit == null ? undefined : round3(num(b.credit_limit)), notes: b.notes, no_messages: b.no_messages === undefined ? undefined : b.no_messages ? 1 : 0,
     });
     audit(ctx, 'update', 'customer', id, { summary: `تعديل عميل: ${before.name}`, before, after: one('SELECT * FROM customers WHERE id = ?', [id]) });
     return { ok: true };

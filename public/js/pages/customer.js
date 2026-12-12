@@ -1,11 +1,13 @@
-import { api, html, icon, on, plate, money, fdate, fdt, PAY, table, bindRows, can, empty } from '../lib.js';
+import { api, html, icon, on, plate, money, fdate, fdt, PAY, table, bindRows, can, empty, toast, errToast, state } from '../lib.js';
 import { customerForm, waLink } from './customers.js';
 
 export default async function (el, [id], { setTitle, setSub }) {
   let c;
   on(el, 'click', '[data-edit]', () => customerForm(c, load));
+  on(el, 'change', '[data-nomsg]', async (e) => { try { await api('/customers/' + id, { method: 'PUT', body: { no_messages: e.target.checked } }); toast(e.target.checked ? 'لن تصله رسائل' : 'تم تفعيل الرسائل'); } catch (err) { errToast(err); } });
   async function load() {
     c = await api('/customers/' + id);
+    const loy = await api(`/customers/${id}/loyalty`).catch(() => null);
     setTitle(c.name);
     setSub(`${c.type === 'company' ? 'شركة' : 'فرد'} · ${c.invoices.filter((i) => i.status === 'issued').length} فاتورة`);
     const spent = c.invoices.filter((i) => i.status === 'issued').reduce((a, i) => a + i.total, 0);
@@ -17,6 +19,13 @@ export default async function (el, [id], { setTitle, setSub }) {
         <div class="card kpi"><div class="lbl">الرصيد المستحق (ذمم)</div><div class="val ${c.balance > 0 ? 'c-warn' : ''}">${money(c.balance)}<small>د.أ</small></div>${c.credit_limit ? html`<div class="delta muted">السقف ${money(c.credit_limit)}</div>` : ''}</div>
         <div class="card kpi"><div class="lbl">السيارات</div><div class="val">${c.vehicles.length}</div><button class="btn xs mt-s" data-edit>${icon('edit', 'sm')} تعديل البيانات</button></div>
       </div>
+      ${loy ? html`<div class="grid g2 mt">
+        <div class="card pad"><div class="row"><h3 style="margin:0;font-size:15px" class="grow">${icon('gift', 'sm')} نقاط الولاء</h3><b class="num" style="font-size:22px">${loy.balance}</b><small class="muted">نقطة ≈ ${money(loy.value)} د.أ</small></div>
+          ${loy.moves.length ? html`<div class="col mt small" style="gap:4px">${loy.moves.slice(0, 6).map((m) => html`<div class="row"><span class="grow muted">${fdt(m.created_at)} · ${{ earn: 'ربح', redeem: 'استبدال', reverse: 'إلغاء' }[m.kind] || m.kind} ${m.number || ''}</span><b class="num ${m.points < 0 ? 'c-bad' : 'c-good'}">${m.points > 0 ? '+' : ''}${m.points}</b></div>`)}</div>` : html`<div class="small muted mt">لا توجد حركات بعد</div>`}</div>
+        <div class="card pad"><h3 style="margin:0 0 8px;font-size:15px">${icon('calendar', 'sm')} الاشتراكات والرسائل</h3>
+          ${loy.subscriptions.length ? loy.subscriptions.slice(0, 4).map((x) => html`<div class="row small"><span class="grow">${plate(x.plate)} ${x.plan_name}</span><span class="muted">${x.status === 'active' ? `حتى ${fdate(x.end_date)} · ${x.washes_total == null ? 'غير محدود' : `${x.washes_used}/${x.washes_total}`}` : x.status === 'expired' ? 'منتهي' : 'ملغى'}</span></div>`) : html`<div class="small muted">لا توجد اشتراكات</div>`}
+          <label class="check mt"><input type="checkbox" data-nomsg ${c.no_messages ? 'checked' : ''}> العميل لا يريد رسائل (واتساب / SMS)</label></div>
+      </div>` : ''}
       <div class="card mt"><div class="card-h"><h3>السيارات</h3></div><div class="card-b row wrap">
         ${c.vehicles.map((v) => html`<a class="card pad row" href="#/vehicle/${v.id}" style="min-width:240px">${plate(v.plate)}<div><b>${v.make || ''} ${v.model || ''}</b><div class="xs muted">${v.color || ''}</div></div></a>`)}
         ${!c.vehicles.length ? html`<span class="muted small">لا يوجد</span>` : ''}</div></div>
