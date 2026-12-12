@@ -488,8 +488,8 @@ export const progress = (v, max, color = 'var(--gold)') => raw(`<div class="bar"
 // table helper
 export function table(cols, rows, { onRow, foot, rowClass, emptyText = 'لا توجد بيانات' } = {}) {
   if (!rows.length) return empty(emptyText);
-  return html`<div class="tbl-wrap"><table class="tbl"><thead><tr>${cols.map((c) => html`<th class="${c.n ? 'n' : ''}">${c.label}</th>`)}</tr></thead>
-    <tbody>${rows.map((r, i) => html`<tr class="${onRow ? 'click' : ''} ${rowClass ? rowClass(r) : ''}" ${onRow ? raw(`data-row="${i}"`) : ''}>${cols.map((c) => html`<td class="${c.n ? 'n' : ''}">${c.render ? c.render(r) : r[c.key]}</td>`)}</tr>`)}</tbody>
+  return html`<div class="tbl-wrap"><table class="tbl stack"><thead><tr>${cols.map((c) => html`<th class="${c.n ? 'n' : ''}">${c.label}</th>`)}</tr></thead>
+    <tbody>${rows.map((r, i) => html`<tr class="${onRow ? 'click' : ''} ${rowClass ? rowClass(r) : ''}" ${onRow ? raw(`data-row="${i}"`) : ''}>${cols.map((c) => html`<td class="${c.n ? 'n' : ''}${c.label ? '' : ' act'}" data-label="${String(c.label ?? '').replace(/<[^>]*>/g, '').trim()}">${c.render ? c.render(r) : r[c.key]}</td>`)}</tr>`)}</tbody>
     ${foot ? html`<tfoot><tr>${foot}</tr></tfoot>` : ''}</table></div>`;
 }
 export function bindRows(el, rows, fn) { on(el, 'click', 'tr[data-row]', (e, tr) => { if (e.target.closest('button,a,input,select')) return; fn(rows[Number(tr.dataset.row)]); }); }

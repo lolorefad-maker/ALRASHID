@@ -39,6 +39,7 @@ export default async function (el, _, { setSub }) {
           <span class="row" style="gap:6px;justify-content:space-between;width:100%"><span class="num b">${money(p.price, 3)}${p.type === 'item' && isMeasured(p.unit) ? html`<small class="muted"> / ${p.unit}</small>` : ''}</span>${p.type === 'item' ? html`<span class="xs ${p.qty <= 0 ? 'c-bad' : 'muted'}">${p.qty <= 0 ? 'نفد' : qty(p.qty)}</span>` : html`<span class="xs muted">${p.dept === 'cafe' ? 'تحضير' : p.est_minutes ? p.est_minutes + ' دقيقة' : 'خدمة'}</span>`}</span>
         </button>`) : html`<div class="card" style="grid-column:1/-1">${empty('لا توجد أصناف — أضفها من المخزون أو باستيراد Excel')}</div>`}</div>
       </div>
+      ${cart.length ? html`<button type="button" class="pos-cartbar" data-gocart><span class="badge gold">${cart.length}</span><b class="grow">عرض الفاتورة والدفع</b><b class="num">${money(total, 3)} د.أ</b>${icon('receipt', 'sm')}</button>` : ''}
       <div class="card pos-cart">
         <div class="card-h"><h3>${icon('receipt', 'sm')} الفاتورة</h3><span class="grow"></span>${cart.length ? html`<button class="btn xs ghost" data-clear>${icon('trash', 'sm')} تفريغ</button>` : ''}</div>
         <div class="card-b cart-lines">${cart.length ? cart.map((l, i) => html`<div class="cart-line">
@@ -136,6 +137,7 @@ export default async function (el, _, { setSub }) {
   on(el, 'click', '[data-inc]', (e, b) => { const l = cart[b.dataset.inc]; l.qty = Math.round((l.qty + step(l)) * 1000) / 1000; render(); });
   on(el, 'click', '[data-dec]', (e, b) => { const l = cart[b.dataset.dec]; l.qty = Math.round((l.qty - step(l)) * 1000) / 1000; if (l.qty <= 0.0001) cart.splice(b.dataset.dec, 1); render(); });
   on(el, 'click', '[data-edit]', async (e, b) => { const l = cart[b.dataset.edit]; const n = await askQty({ name: l.name, unit: l.unit, price: l.price, initial: l.qty }); if (n) { l.qty = n; render(); } });
+  on(el, 'click', '[data-gocart]', () => el.querySelector('.pos-cart')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   on(el, 'click', '[data-clear]', () => { cart = []; discount = 0; render(); });
   on(el, 'click', '[data-f]', (e, b) => { filter = b.dataset.f; render(); });
   on(el, 'click', '[data-size]', (e, b) => { size = b.dataset.size; render(); });
