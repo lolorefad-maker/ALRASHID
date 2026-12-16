@@ -34,13 +34,16 @@ import appointmentRoutes from './modules/appointments.js';
 import loyaltyRoutes from './modules/loyalty.js';
 import displayRoutes from './modules/display.js';
 import offlineRoutes from './modules/offline.js';
+import growthRoutes from './modules/growth.js';
+import inspectionRoutes from './modules/inspections.js';
+import opsRoutes from './modules/ops.js';
 import { startScheduler } from './lib/scheduler.js';
 
 bootstrap();
 
 const router = new Router();
 [authRoutes, coreRoutes, customerRoutes, visitRoutes, invoiceRoutes, inventoryRoutes, financeRoutes, hrRoutes,
-  cameraRoutes, aiRoutes, einvoiceRoutes, adminRoutes, publicApiRoutes, dashboardRoutes, branchRoutes, productRoutes, accountingRoutes, posRoutes, linkedRoutes, process.env.DISABLE_BUILDER === '1' ? () => {} : builderRoutes, messageRoutes, appointmentRoutes, loyaltyRoutes, displayRoutes, offlineRoutes].forEach((r) => r(router));
+  cameraRoutes, aiRoutes, einvoiceRoutes, adminRoutes, publicApiRoutes, dashboardRoutes, branchRoutes, productRoutes, accountingRoutes, posRoutes, linkedRoutes, process.env.DISABLE_BUILDER === '1' ? () => {} : builderRoutes, messageRoutes, appointmentRoutes, loyaltyRoutes, displayRoutes, offlineRoutes, growthRoutes, inspectionRoutes, opsRoutes].forEach((r) => r(router));
 
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const MIME = {
@@ -61,6 +64,8 @@ function serveStatic(req, res, pathname) {
   if (/^\/r\/[\w-]{20,}$/.test(rel)) rel = '/receipt.html';
   else if (rel === '/book' || rel.startsWith('/book/')) rel = '/book.html';
   else if (rel === '/screen') rel = '/screen.html';
+  else if (/^\/t\/[\w-]{20,}$/.test(rel)) rel = '/track.html';
+  else if (/^\/me\/[\w-]{20,}$/.test(rel)) rel = '/portal.html';
   if (rel === '/' || !path.extname(rel)) rel = '/index.html'; // SPA fallback
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, 'Forbidden');

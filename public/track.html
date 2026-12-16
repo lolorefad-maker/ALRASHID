@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex"><meta name="theme-color" content="#0b0b0d">
+<title>سيارتك عند الراشد</title>
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;600;700&family=Space+Mono&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #0b0b0d; --card: #141417; --line: #26262b; --ink: #f3efe6; --muted: #9a958a; --gold: #d8a657; --ok: #6fbf8e; --watch: #e0b04e; --urgent: #e46a5a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; background: radial-gradient(120% 60% at 50% -10%, #2a2216 0%, var(--bg) 55%); color: var(--ink); min-height: 100vh; }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 22px 16px 60px; }
+  .mono { font-family: 'Space Mono', monospace; letter-spacing: .08em; font-size: 11px; color: var(--gold); text-transform: uppercase; }
+  .card { position: relative; background: linear-gradient(180deg, #17171b, var(--card)); border: 1px solid var(--line); border-radius: 18px; padding: 18px; margin-top: 14px; }
+  .card::before, .card::after { content: ''; position: absolute; width: 12px; height: 12px; border: 1px solid var(--gold); opacity: .7; }
+  .card::before { top: 8px; right: 8px; border-left: 0; border-bottom: 0; } .card::after { bottom: 8px; left: 8px; border-right: 0; border-top: 0; }
+  .head { display: flex; align-items: center; gap: 12px; }
+  .mark { width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--gold); color: var(--gold); display: grid; place-items: center; font-weight: 700; font-size: 20px; }
+  h1 { font-size: 28px; font-weight: 300; margin: 18px 0 2px; line-height: 1.25; } h2 { font-size: 17px; font-weight: 600; margin: 0 0 10px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .plate { display: inline-block; border: 1.5px solid var(--ink); border-radius: 6px; padding: 2px 10px; font-weight: 700; direction: ltr; font-family: 'Space Mono', monospace; }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 16px; }
+  .step { text-align: center; font-size: 12px; color: var(--muted); } .step i { display: block; height: 3px; border-radius: 3px; background: var(--line); margin-bottom: 8px; transition: background .6s; }
+  .step.on { color: var(--ink); } .step.on i { background: var(--gold); } .step.now i { background: linear-gradient(90deg, var(--gold), #fff3d6, var(--gold)); background-size: 200% 100%; animation: sh 1.6s linear infinite; }
+  @keyframes sh { to { background-position: -200% 0; } }
+  .dept { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); } .dept:first-of-type { border-top: 0; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); flex: none; } .dot.working { background: var(--watch); box-shadow: 0 0 0 4px rgba(224,176,78,.15); animation: pu 1.4s infinite; } .dot.done { background: var(--ok); }
+  @keyframes pu { 50% { box-shadow: 0 0 0 8px rgba(224,176,78,0); } }
+  .grow { flex: 1; } .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .item { border-top: 1px solid var(--line); padding: 12px 0; } .item:first-of-type { border-top: 0; }
+  .st { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; } .st.ok { color: var(--ok); background: rgba(111,191,142,.12); } .st.watch { color: var(--watch); background: rgba(224,176,78,.12); } .st.urgent { color: var(--urgent); background: rgba(228,106,90,.14); }
+  .item img { width: 100%; border-radius: 12px; margin-top: 8px; max-height: 260px; object-fit: cover; }
+  .row { display: flex; align-items: center; gap: 8px; } .between { justify-content: space-between; }
+  button, .btn { font: inherit; border: 1px solid var(--line); background: #1d1d22; color: var(--ink); border-radius: 12px; padding: 10px 14px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .gold { background: var(--gold); color: #1a1408; border-color: var(--gold); font-weight: 700; } .block { width: 100%; } button:disabled { opacity: .5; }
+  .stars { display: flex; gap: 6px; justify-content: center; direction: ltr; margin: 8px 0 4px; } .stars button { font-size: 30px; padding: 4px 8px; background: none; border: 0; color: #3a3a40; transition: transform .15s, color .15s; } .stars button.on { color: var(--gold); transform: scale(1.08); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 10px 0; } .chips button { font-size: 12px; padding: 6px 10px; border-radius: 999px; } .chips button.on { border-color: var(--gold); color: var(--gold); }
+  textarea { width: 100%; background: #0f0f12; border: 1px solid var(--line); color: var(--ink); border-radius: 12px; padding: 10px; font: inherit; min-height: 80px; }
+  .num { font-family: 'Space Mono', monospace; } .center { text-align: center; } .err { color: var(--urgent); font-size: 13px; }
+  .note { font-size: 12px; color: var(--muted); line-height: 1.7; }
+  .fade { animation: fd .5s ease both; } @keyframes fd { from { opacity: 0; transform: translateY(8px); } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"><p class="center muted" style="margin-top:40vh">جاري التحميل…</p></div>
+<script>
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const token = location.pathname.split('/').pop();
+  const API = '/api/public/track/' + encodeURIComponent(token);
+  const STAGES = [['received', 'استلمناها'], ['working', 'قيد العمل'], ['ready', 'جاهزة'], ['paid', 'تم التسليم']];
+  const ORDER = { received: 0, working: 1, ready: 2, paid: 3, left: 3 };
+  const STL = { ok: 'سليم', watch: 'يحتاج متابعة', urgent: 'عاجل' };
+  const TAGS = ['السرعة', 'جودة الشغل', 'النظافة', 'التعامل', 'السعر', 'الانتظار'];
+  let d, insp = null, fb = { score: 0, tags: [] }, timer;
+
+  async function load() {
+    const r = await fetch(API); const j = await r.json();
+    if (!r.ok) { document.getElementById('app').innerHTML = `<div class="card center">${esc(j.error || 'الرابط غير صالح')}</div>`; return; }
+    d = j;
+    if (d.inspection) { const ir = await fetch(API + '/inspection'); if (ir.ok) insp = await ir.json(); }
+    render();
+    clearTimeout(timer);
+    if (ORDER[d.stage] < 3 && d.stage !== 'void') timer = setTimeout(load, 20000);
+  }
+  function render() {
+    const k = ORDER[d.stage] ?? 0;
+    const title = { received: 'استلمنا سيارتك', working: 'فريقنا يعمل على سيارتك', ready: 'سيارتك جاهزة للاستلام', paid: 'شكراً لزيارتك', left: 'شكراً لزيارتك', void: 'تم إلغاء هذه الزيارة' }[d.stage];
+    document.getElementById('app').innerHTML = `
+      <div class="head fade"><div class="mark">ر</div><div class="grow"><div class="mono">${esc(d.branch?.name || 'AL-RASHED')}</div><div class="muted">${d.number ? 'فاتورة ' + esc(d.number) : 'تتبع مباشر'}</div></div>${d.plate ? `<span class="plate">${esc(d.plate)}</span>` : ''}</div>
+      <h1 class="fade">${title}</h1><div class="muted">${esc(d.car || '')}</div>
+      ${d.stage !== 'void' ? `<div class="steps">${STAGES.map(([s, l], i) => `<div class="step ${i <= k ? 'on' : ''} ${i === k && k < 3 ? 'now' : ''}"><i></i>${l}</div>`).join('')}</div>` : ''}
+      <div class="card fade"><div class="mono" style="margin-bottom:6px">N° 01 · الأقسام</div>
+        ${d.depts.map((x) => `<div class="dept"><span class="dot ${x.status}"></span><div class="grow"><b>${esc(x.name)}</b><div class="muted">${esc(x.services.join('، '))}</div></div><span class="tag">${{ waiting: 'بالدور', working: 'شغالين', done: 'خلصت' }[x.status]}</span></div>`).join('') || '<div class="muted">بانتظار إضافة الخدمات</div>'}
+      </div>
+      ${insp ? inspHtml() : ''}
+      ${d.feedback ? fbHtml() : ''}
+      ${d.receipt ? `<a class="btn block" style="margin-top:14px" href="${esc(d.receipt)}">عرض الفاتورة${d.total != null ? ` · <span class="num">${Number(d.total).toFixed(2)}</span> د.أ` : ''}</a>` : ''}
+      ${d.branch?.phone ? `<a class="btn block" style="margin-top:10px" href="tel:${esc(d.branch.phone.replace(/\s/g, ''))}">اتصل بالفرع <span dir="ltr">${esc(d.branch.phone)}</span></a>` : ''}
+      <p class="center note" style="margin-top:22px">${ORDER[d.stage] < 3 ? 'الصفحة تتحدث تلقائياً' : ''}</p>`;
+  }
+  function inspHtml() {
+    const s = insp.summary;
+    return `<div class="card fade"><div class="mono" style="margin-bottom:6px">N° 02 · تقرير الفحص</div>
+      <div class="row" style="gap:6px;margin-bottom:8px"><span class="st ok">${s.ok} سليم</span>${s.watch ? `<span class="st watch">${s.watch} متابعة</span>` : ''}${s.urgent ? `<span class="st urgent">${s.urgent} عاجل</span>` : ''}</div>
+      ${insp.notes ? `<p class="note">${esc(insp.notes)}</p>` : ''}
+      ${insp.items.sort((a, b) => ({ urgent: 0, watch: 1, ok: 2 }[a.status] - { urgent: 0, watch: 1, ok: 2 }[b.status])).map((x) => `<div class="item">
+        <div class="row between"><b>${esc(x.area)}</b><span class="st ${x.status}">${STL[x.status]}</span></div>
+        ${x.note ? `<div class="muted" style="margin-top:4px">${esc(x.note)}</div>` : ''}
+        ${x.photo ? `<img src="${esc(x.photo)}" alt="" loading="lazy">` : ''}
+        ${x.price > 0 && x.status !== 'ok' ? `<div class="row between" style="margin-top:10px"><span class="muted">${esc(x.service || 'الإصلاح المقترح')} · <b class="num" style="color:var(--ink)">${Number(x.price).toFixed(2)}</b> د.أ</span>
+          ${x.decision ? `<span class="tag">${x.decision === 'approved' ? 'وافقت ✓' : 'رفضت'}</span>` : d.status === 'draft' ? `<span class="row"><button data-dec="declined" data-id="${x.id}">لاحقاً</button><button class="gold" data-dec="approved" data-id="${x.id}">وافق</button></span>` : ''}</div>` : ''}
+      </div>`).join('')}
+      <p class="note">الموافقة تضيف الإصلاح لأمر العمل بنفس السعر المعروض. ما في أي إصلاح بدون موافقتك.</p></div>`;
+  }
+  function fbHtml() {
+    const f = d.feedback;
+    if (f.done) return `<div class="card fade center" id="rate"><div class="mono">N° 03 · تقييمك</div><div class="stars">${[1, 2, 3, 4, 5].map((i) => `<button class="${i <= f.score ? 'on' : ''}" disabled>★</button>`).join('')}</div>
+      <p class="muted">وصلنا تقييمك، شكراً لك${f.points ? ` — أضفنا ${f.points} نقطة لرصيدك` : ''}.</p>${googleHtml(f.google_url)}</div>`;
+    return `<div class="card fade center" id="rate"><div class="mono">N° 03 · كيف كانت تجربتك؟</div>
+      <div class="stars">${[1, 2, 3, 4, 5].map((i) => `<button data-star="${i}" class="${i <= fb.score ? 'on' : ''}" aria-label="${i}">★</button>`).join('')}</div>
+      <div class="chips">${TAGS.map((t) => `<button data-tag="${t}" class="${fb.tags.includes(t) ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <textarea id="cm" placeholder="ملاحظة لمدير الفرع (اختياري)">${esc(fb.comment || '')}</textarea>
+      <button class="gold block" style="margin-top:10px" data-send ${fb.score ? '' : 'disabled'}>إرسال التقييم</button>
+      ${f.points_offer ? `<p class="note">شكراً لوقتك: ${f.points_offer} نقطة ولاء على هذا الاستبيان الداخلي مهما كان تقييمك.</p>` : ''}<div class="err" id="fe"></div></div>`;
+  }
+  const googleHtml = (u) => (u ? `<p class="note" style="margin-top:12px">إذا حاب تشارك رأيك مع الناس، تقدر تكتب مراجعة على Google — اختياري تماماً وبدون أي مقابل.</p><a class="btn block" href="${esc(u)}" target="_blank" rel="noopener">اكتب مراجعة على Google</a>` : '');
+
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.star) { fb.score = +b.dataset.star; fb.comment = document.getElementById('cm')?.value; render(); document.getElementById('rate').scrollIntoView({ block: 'center' }); }
+    else if (b.dataset.tag) { const t = b.dataset.tag; fb.tags = fb.tags.includes(t) ? fb.tags.filter((x) => x !== t) : [...fb.tags, t]; fb.comment = document.getElementById('cm')?.value; render(); document.getElementById('rate').scrollIntoView({ block: 'center' }); }
+    else if (b.hasAttribute('data-send')) {
+      b.disabled = true;
+      const r = await fetch(API + '/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ score: fb.score, tags: fb.tags, comment: document.getElementById('cm').value }) });
+      const j = await r.json();
+      if (!r.ok) { document.getElementById('fe').textContent = j.error || 'تعذر الإرسال'; b.disabled = false; return; }
+      d.feedback = { ...d.feedback, done: true, score: fb.score, points: j.points, google_url: j.google_url }; render();
+    } else if (b.dataset.dec) {
+      if (b.dataset.dec === 'approved' && !confirm('تأكيد الموافقة على الإصلاح وإضافته لأمر العمل؟')) return;
+      b.disabled = true;
+      const r = await fetch(API + '/decide', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item_id: +b.dataset.id, decision: b.dataset.dec }) });
+      const j = await r.json(); if (!r.ok) { alert(j.error || 'تعذر الحفظ'); b.disabled = false; return; }
+      load();
+    }
+  });
+  load().then(() => { if (location.hash === '#rate') setTimeout(() => document.getElementById('rate')?.scrollIntoView({ behavior: 'smooth' }), 300); }).catch(() => { document.getElementById('app').innerHTML = '<div class="card center">تعذر الاتصال، حاول لاحقاً</div>'; });
+</script>
+</body>
+</html>

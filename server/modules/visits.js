@@ -5,6 +5,7 @@ import { bad, notFound, num, str } from '../core/http.js';
 import { perm, audit, ownRow } from '../core/auth.js';
 import { normalizePlate, normalizePhone } from '../lib/util.js';
 import { upsertVehicle } from './customers.js';
+import { emit } from '../lib/webhooks.js';
 
 export function openVisit({ plate, customer, vehicle = {}, odometer, notes, source = 'manual', camera_event_id, at }, ctx) {
   const p = normalizePlate(plate);
@@ -39,6 +40,7 @@ export function openVisit({ plate, customer, vehicle = {}, odometer, notes, sour
     });
     linkStays(visitId, p, B, (at || nowLocal()).slice(0, 10)); // a wash camera may have seen the car before its job card was opened
     audit(ctx, 'create', 'visit', visitId, { summary: `دخول السيارة ${p} (${source === 'camera' ? 'كاميرا' : 'يدوي'})` });
+    emit('visit.opened', { visit_id: visitId, invoice_id: invoiceId, plate: p, source }, B);
     return { visit_id: visitId, invoice_id: invoiceId, existing: false };
   });
 }

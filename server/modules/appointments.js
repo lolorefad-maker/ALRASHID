@@ -1,6 +1,8 @@
 // Appointments: booked by staff or online by the customer (public page /book), capacity per department per time slot,
 // confirmation + reminder messages, "arrived" opens the job card, no-shows marked at the end of the day.
 import crypto from 'node:crypto';
+import { emit } from '../lib/webhooks.js';
+import { waitTimes } from './growth.js';
 import { all, one, insert, update, run, nowLocal, today, addDays, getSetting } from '../core/db.js';
 import { bad, notFound, str, num, required, HttpError } from '../core/http.js';
 import { perm, audit, ownRow } from '../core/auth.js';
@@ -59,6 +61,7 @@ function create(branch, b, { source, user }) {
     branch_id: branch, customer_id: cust?.id, phone, kind: 'appointment', ref_type: 'appointment', ref_id: id,
     body: `تم حجز موعدك في ${br.name}: ${deptName(b.dept)}${svc ? ` — ${svc.name}` : ''} يوم ${b.date} الساعة ${b.time}${plate ? ` للسيارة ${plate}` : ''}. للإلغاء: ${publicUrl('/book?c=' + token)}`,
   });
+  emit('appointment.created', { id, dept: b.dept, start_at: `${b.date} ${b.time}:00`, source, plate }, branch);
   return { id, token, start_at: `${b.date} ${b.time}:00` };
 }
 
@@ -143,6 +146,7 @@ export default (r) => {
       hours, closed_days: c.closed_days || [], booking: !!(c.enabled && c.online), days_ahead: num(c.days_ahead, 14),
       departments: depts, loyalty: (() => { const l = getSetting('loyalty') || {}; return l.enabled ? { per_jod: l.earn_per_jod, point_value: l.point_value, min_redeem: l.min_redeem || 100 } : null; })(),
       prices_include_tax: !!(getSetting('tax') || {}).prices_include_tax,
+      wait_times: Object.fromEntries(branches.map((b) => [b.code, waitTimes(b.id).filter((w) => JSON.parse(b.depts || '[]').includes(w.dept)).map(({ dept, minutes, level }) => ({ dept, minutes, level }))])),
       branches: branches.map((b) => {
         const allowed = JSON.parse(b.depts || '[]');
         const svcs = all(`SELECT dept, name, MIN(price) min_price, MAX(price) max_price, MIN(est_minutes) minutes, MIN(id) id FROM services

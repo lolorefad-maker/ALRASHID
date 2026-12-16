@@ -9,6 +9,7 @@ import { normalizePhone } from './util.js';
 export const KINDS = {
   car_ready: 'السيارة جاهزة', receipt: 'رابط الفاتورة', oil_reminder: 'تذكير تغيير الزيت', appointment: 'تأكيد الموعد',
   appointment_reminder: 'تذكير بالموعد', subscription: 'الاشتراك', reset_code: 'رمز استعادة كلمة المرور', manual: 'رسالة يدوية',
+  tracking: 'رابط تتبع السيارة', inspection: 'تقرير الفحص', portal: 'صفحة العميل', campaign: 'حملة تسويقية',
 };
 
 /** Jordan mobile → international digits (9627XXXXXXXX); null when it is not a mobile number */
@@ -105,7 +106,7 @@ export function notifyReceipt(invoiceId, { user, force } = {}) {
   const inv = one(`SELECT i.*, c.phone, v.plate FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN vehicles v ON v.id = i.vehicle_id WHERE i.id = ?`, [invoiceId]);
   if (!inv || inv.status !== 'issued' || !inv.customer_id) return { skipped: 'لا يوجد عميل' };
   const b = branchName(inv.branch_id);
-  const body = `${b.name || 'مركز الراشد'}: فاتورتك ${inv.number} بقيمة ${inv.total.toFixed(2)} د.أ${inv.plate ? ` للسيارة ${inv.plate}` : ''}. التفاصيل: ${publicUrl('/r/' + invoiceToken(inv.id))}`;
+  const body = `${b.name || 'مركز الراشد'}: فاتورتك ${inv.number} بقيمة ${inv.total.toFixed(2)} د.أ${inv.plate ? ` للسيارة ${inv.plate}` : ''}. التفاصيل: ${publicUrl('/r/' + invoiceToken(inv.id))}${(getSetting('feedback') || {}).enabled !== false ? `\nقيّم زيارتك بدقيقة: ${publicUrl('/t/' + invoiceToken(inv.id))}` : ''}`;
   return queueMessage({ branch_id: inv.branch_id, customer_id: inv.customer_id, phone: inv.phone, kind: 'receipt', body, ref_type: 'invoice', ref_id: inv.id, created_by: user?.id, force });
 }
 

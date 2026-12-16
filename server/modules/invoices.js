@@ -1,6 +1,8 @@
 import { staysForVisit } from '../lib/stations.js';
 import { loyaltyOnIssue, loyaltyOnVoid, releaseLine, releaseInvoice, activeSubscription, pointsBalance } from './loyalty.js';
 import { notifyReceipt, maybeCarReady } from '../lib/messaging.js';
+import { promoOnIssue, promoOnVoid, referralOnIssue } from './growth.js';
+import { emit } from '../lib/webhooks.js';
 // Invoices / job cards: department lines, timing, issuing (stock-linked), payments, voiding (audited)
 import crypto from 'node:crypto';
 import { all, one, insert, update, run, tx, nowLocal, round3, parseJSON, getSetting, addDays, today } from '../core/db.js';
@@ -183,7 +185,9 @@ export function issueInvoice(id, b, ctx) {
     if (paidNow > 0)
       insert('payments', { branch_id: inv.branch_id, kind: 'issue', invoice_id: id, customer_id: fresh.customer_id, amount: paidNow, method: method === 'credit' ? b.paid_method || 'cash' : method, user_id: ctx.user.id, note: 'دفعة عند الإصدار' });
     if (inv.visit_id) run(`UPDATE visits SET status='invoiced' WHERE id = ?`, [inv.visit_id]);
+    promoOnIssue(id); // promo code usage counted with the invoice
     loyaltyOnIssue(id, ctx.user.id); // points spent / earned — same transaction as the invoice
+    referralOnIssue(id, ctx.user.id); // a referred friend's first visit rewards both
     return { number, total: fresh.total };
   });
   const inv = getInvoice(id, ctx.user);
@@ -193,6 +197,7 @@ export function issueInvoice(id, b, ctx) {
     after: { number: inv.number, total: inv.total, discount: inv.discount, method: inv.payment_method },
   });
   try { notifyReceipt(id); } catch (e) { console.error('[messages]', e.message); } // receipt link to the customer's phone
+  emit('invoice.issued', { id, number: inv.number, total: inv.total, tax: inv.tax, method: inv.payment_method, customer_id: inv.customer_id, plate: inv.plate || null, lines: inv.lines.map((l) => ({ dept: l.dept, description: l.description, qty: l.qty, total: l.line_total })) }, inv.branch_id);
   // auto e-invoice submission when configured
   import('./einvoice.js').then((m) => m.autoSubmit?.(id)).catch(() => {});
   return inv;
@@ -426,7 +431,9 @@ export default (r) => {
         insert('payments', { branch_id: before.branch_id, kind: 'refund', invoice_id: id, customer_id: before.customer_id, amount: -before.paid, method: before.payments[0]?.method || 'cash', user_id: ctx.user.id, note: 'استرداد بسبب إلغاء الفاتورة' });
       run(`UPDATE invoices SET status='void', void_reason=?, voided_by=?, voided_at=?, paid=0 WHERE id=?`, [reason, ctx.user.id, nowLocal(), id]);
       loyaltyOnVoid(id, ctx.user.id);
+      promoOnVoid(id);
     });
+    emit('invoice.voided', { id, number: before.number, total: before.total, reason }, before.branch_id);
     audit(ctx, 'void', 'invoice', id, {
       summary: `إلغاء الفاتورة ${before.number} بقيمة ${before.total} د.أ`, reason,
       before: { number: before.number, total: before.total, lines: before.lines.map((l) => [l.description, l.qty, l.line_total]) },

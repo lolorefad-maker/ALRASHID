@@ -123,6 +123,9 @@ export default async function (el, [id], { setTitle, setSub }) {
           <div class="col mt" style="gap:8px">
             ${draft && can('invoices.issue') && inv.lines.length ? html`<button class="btn gold lg block" data-act="issue">${icon('check')} إصدار الفاتورة والدفع</button>` : ''}
             ${draft && can('invoices.discount') && inv.lines.length ? html`<button class="btn block" data-act="discount">${icon('tag', 'sm')} خصم على الفاتورة</button>` : ''}
+            ${draft && inv.lines.length && (can('invoices.issue') || can('invoices.create')) && !inv.dept_view ? html`<button class="btn block" data-x="promo">${icon('tag', 'sm')} ${inv.promo_code ? html`كود الخصم: <b class="ltr">${inv.promo_code}</b>` : 'كود خصم'}</button>` : ''}
+            ${inv.status !== 'void' && can('invoices.create') ? html`<button class="btn block" data-x="inspect">${icon('gauge', 'sm')} الفحص الرقمي للسيارة</button>` : ''}
+            ${draft && inv.visit_id && !inv.dept_view && (can('visits.manage') || can('invoices.create')) ? html`<button class="btn block" data-x="track">${icon('send', 'sm')} رابط تتبع السيارة للعميل</button>` : ''}
             ${inv.status === 'issued' && inv.balance > 0.0005 && (can('invoices.issue') || can('finance.manage')) ? html`<button class="btn good block" data-act="pay">${icon('cash', 'sm')} قبض دفعة</button>` : ''}
             ${inv.status !== 'draft' ? html`<button class="btn block" data-act="print">${icon('print', 'sm')} طباعة الفاتورة</button>` : ''}
             ${inv.visit_id && inv.status !== 'void' && !inv.exited_at && inv.customer_phone ? html`<button class="btn block" data-act="ready">${icon('chat', 'sm')} أبلغ العميل: السيارة جاهزة</button>` : ''}
@@ -164,6 +167,12 @@ export default async function (el, [id], { setTitle, setSub }) {
   };
 
   // ---------- actions ----------
+  on(el, 'click', '[data-x]', async (e, b) => {
+    const x = await import('./jobcard-extra.js');
+    if (b.dataset.x === 'promo') x.promoModal(inv, load);
+    else if (b.dataset.x === 'inspect') x.inspectionModal(inv, load);
+    else if (b.dataset.x === 'track') x.trackModal(inv);
+  });
   on(el, 'click', '[data-add]', (e, b) => addModal(b.dataset.add));
   let amendReason = null;
   on(el, 'click', '[data-amend]', async (e, b) => {
