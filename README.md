@@ -114,9 +114,9 @@ npm start             # كلمة مرور حساب المالك admin تُحفظ
 - **التدريب**: `public/js/ocr-train.js` يولّد عينات اصطناعية (10 خطوط، بُعد 11–44 بكسل، ضبابية حركة، ميلان، ليل، تشويش، أوساخ) ويدرّب الشبكة في المتصفح؛ الأوزان في `public/models/plate-ocr.json` مع بطاقة النموذج (الدقة، الخط المحجوز للاختبار). **لم يُدرّب بعد على تصوير كاميرات حقيقية.**
 - **محاكي مدخل حي**: سيارات مقتربة ومبتعدة، نهار/مغيب/ليل (IR)، تشويش واتساخ وسرعة (ضبابية حركة) قابلة للتحكم، ودقة اتجاه الحركة.
 - **زر "اختبار دقة المحرك"**: 7 حالات صعبة × 30 سيارة، يقارن النموذج المدرّب مع المحرك القديم على نفس السيارات.
-- **كاميرا حقيقية** (Webcam / كاميرا IP عبر المتصفح) + **تحقق مزدوج بـ Claude Vision** للقراءات ضعيفة الثقة أو للوحات الحقيقية.
+- **كاميرا حقيقية** (Webcam / كاميرا IP عبر المتصفح) + **تحقق مزدوج برؤية الراشد AI** للقراءات ضعيفة الثقة أو للوحات الحقيقية.
 - صورة كل قراءة تُحفظ مع الحدث، وأي تصحيح من المراجع يدخل في حساب دقة كل محرك.
-- الكاميرات الخارجية ترسل القراءة أو الصورة فقط إلى `/api/cameras/ingest` (انظر الأسفل) — إذا أرسلت صورة بدون رقم يقرأها الخادم بـ Claude Vision.
+- الكاميرات الخارجية ترسل القراءة أو الصورة فقط إلى `/api/cameras/ingest` (انظر الأسفل) — إذا أرسلت صورة بدون رقم يقرأها الخادم برؤية الراشد AI.
 
 ---
 
@@ -129,8 +129,9 @@ npm start             # كلمة مرور حساب المالك admin تُحفظ
   - عمر: مصروف غير طبيعي بالانحراف المتين، وتنبيه عند هبوط إيراد يوم منتهٍ عن المعتاد لنفس اليوم.
   - ليان: لا تقترح عرضاً إلا إذا كان الهبوط خارج التذبذب الطبيعي لآخر 5 أسابيع.
   - زيد: يقارن نسبة الخصومات لكل موظف مع زملائه (انحراف متين) بدون اتهام.
-- **المحادثة الحرة مع "عيسى"** تستخدم Claude (Anthropic). أضف المفتاح من *الإعدادات ← الذكاء الاصطناعي* أو بمتغير البيئة `ANTHROPIC_API_KEY`.
-  النموذج الافتراضي `claude-opus-5-5`، ومفعّل فيه الانتقال التلقائي لنموذج بديل عند رفض الطلب (server-side fallbacks).
+- **الراشد AI** — النموذج الذكي الخاص بالمركز: محادثة حرة مع أي موظف من التسعة (كل واحد يجيب من تقريره وأرقام المركز)، ورأي مكتوب يومي لكل موظف (يُحفظ لليوم ويُحدّث عند الطلب)، وقراءة اللوحات من صور الكاميرا.
+  يعرّف عن نفسه دائماً باسم "الراشد AI" ولا يذكر أي مزود. مفتاح التفعيل بمتغير البيئة `ALRASHED_AI_KEY` (أو من *الإعدادات ← الذكاء الاصطناعي*)، ومحلياً في ملف `.env` (غير مرفوع على Git).
+  مستويات: سريع / ذكي / متقدم — وعند انشغال نموذج ينتقل تلقائياً للنموذج التالي.
 - القرارات المقترحة (مثل طلب الشراء) لا تُنفّذ إلا بعد **اعتماد صاحب الصلاحية**، وكل اعتماد يُسجل في سجل التدقيق.
 
 ## ربط الكاميرات
@@ -169,7 +170,7 @@ Content-Type: application/json
 | `PORT` | `4100` | منفذ الخادم |
 | `DATA_DIR` | `./data` | مكان قاعدة البيانات والنسخ الاحتياطية |
 | `ADMIN_PASSWORD` | عشوائية | كلمة مرور المالك عند أول تشغيل |
-| `ANTHROPIC_API_KEY` | — | مفتاح Claude للمحادثة الذكية |
+| `ALRASHED_AI_KEY` | — | مفتاح تفعيل الراشد AI (لا يُرفع على Git) |
 | `COOKIE_SECURE` | — | `1` عند التشغيل على HTTPS |
 | `TZ` | نظام التشغيل | يُفضّل `Asia/Amman` |
 
@@ -271,7 +272,7 @@ server/
   lib/analytics.js    محرك الأرقام (أرباح، ربحية، توقعات، مطابقة، رقابة)
   lib/agents.js       الموظفون الافتراضيون التسعة والدورة اليومية
   lib/jofotara.js     توليد XML وإرسال جوفوترة
-  lib/llm.js          ربط Claude
+  lib/llm.js          الراشد AI (المحادثة، رأي الموظفين، رؤية اللوحات)
   lib/backup.js       النسخ الاحتياطي التلقائي
 public/               الواجهة العربية (RTL) — بدون أدوات بناء، تعمل مباشرة
 test/workflow.test.mjs  اختبار الدورة الكاملة (28 فحصاً)
@@ -309,7 +310,7 @@ Al-Rashed OS is a self-hosted management system for a multi-department car servi
 accessories): car check-in (manual or ANPR camera), department-specific job cards, stock-linked invoicing with VAT, per-department
 and central P&L, service/product profitability, receivables, payroll & attendance, role/department permissions, immutable audit log,
 camera-vs-invoice reconciliation with human review, JoFotara (Jordan e-invoicing) UBL export/submission, unlimited CSV/JSON export,
-automatic backups, a REST API for AI agents, and a virtual "AI office" of nine data-driven agents with optional Claude chat.
+automatic backups, a REST API for AI agents, and a virtual "AI office" of nine data-driven agents with optional "Al-Rashed AI" chat and daily written insights.
 Node ≥ 22.13, zero native dependencies (built-in `node:sqlite`). `npm install && npm run seed:demo && npm start`.
 
 

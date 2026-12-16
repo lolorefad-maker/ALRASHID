@@ -25,7 +25,7 @@ export const DEFAULT_SETTINGS = {
     enabled: false, mode: 'manual', client_id: '', secret_key: '', income_source_sequence: '',
     taxpayer_type: '2', endpoint: 'https://backend.jofotara.gov.jo/core/invoices/', next_icv: 1,
   },
-  ai: { enabled: true, api_key: '', model: 'claude-opus-5-5', effort: 'medium' },
+  ai: { enabled: true, api_key: '', provider: 'auto', tier: 'fast', model: '' },
   cameras: { dedupe_minutes: 30, auto_open_visit: true, min_confidence: 0.6, verify_below: 0.85 },
   oil: { interval_km: 5000, interval_days: 90 },
   alerts: { discount_pct: 15, cash_diff: 5, low_stock_days: 3 },

@@ -25,6 +25,8 @@ services:
         value: "21"
       - key: DISABLE_BUILDER
         value: "1"
+      - key: ALRASHED_AI_KEY   # Al-Rashed AI activation key — set it in the Render dashboard, never in Git
+        sync: false
     # disk:                # paid plans only
     #   name: data
     #   mountPath: /opt/render/project/src/data

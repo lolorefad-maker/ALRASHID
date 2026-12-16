@@ -3,7 +3,7 @@ import { all, one, insert, run, tx, today, nowLocal, parseJSON, getSetting, roun
 import { bad, notFound, str, send } from '../core/http.js';
 import { perm, audit, ownRow } from '../core/auth.js';
 import { runDailyCycle, snapshotForLLM, AGENTS, posterSVG, brandOf } from '../lib/agents.js';
-import { askManager, llmAvailable } from '../lib/llm.js';
+import { askAgent, agentInsight, llmAvailable, BRAND } from '../lib/llm.js';
 
 function persistDecisions(date, decisions, branch) {
   for (const d of decisions) {
@@ -22,6 +22,8 @@ export default (r) => {
     persistDecisions(date, cycle.reports.issa.decisions || [], ctx.branch);
     cycle.decisions = all('SELECT * FROM ai_decisions WHERE date = ? AND branch_id = ? ORDER BY id', [date, ctx.branch]).map((d) => ({ ...d, payload: parseJSON(d.payload, {}) }));
     cycle.llm = llmAvailable();
+    cycle.brand = BRAND;
+    cycle.insights = Object.fromEntries(all('SELECT agent, content, created_at FROM ai_insights WHERE date = ? AND branch_id = ? ORDER BY id', [date, ctx.branch]).map((x) => [x.agent, x]));
     return cycle;
   });
 
@@ -68,17 +70,44 @@ export default (r) => {
     return { ok: true, purchaseId };
   });
 
+  const agentOf = (id) => AGENTS.find((a) => a.id === (id || 'issa'));
+  // chat with any of the nine virtual employees — each answers from its own report + the centre's numbers
   r.post('/api/ai/ask', perm('ai.use'), async (ctx) => {
     const q = str(ctx.body.question, 2000);
     if (!q) throw bad('اكتب سؤالك');
-    const history = all('SELECT role, content FROM ai_chats WHERE user_id = ? ORDER BY id DESC LIMIT 8', [ctx.user.id]).reverse();
-    const answer = await askManager(q, snapshotForLLM(undefined, ctx.branch), history);
-    insert('ai_chats', { user_id: ctx.user.id, agent: 'issa', role: 'user', content: q });
-    insert('ai_chats', { user_id: ctx.user.id, agent: 'issa', role: 'assistant', content: answer });
-    return { answer };
+    const agent = agentOf(ctx.body.agent);
+    if (!agent) throw bad('موظف غير معروف');
+    const history = all('SELECT role, content FROM ai_chats WHERE user_id = ? AND agent = ? ORDER BY id DESC LIMIT 8', [ctx.user.id, agent.id]).reverse();
+    const snap = snapshotForLLM(undefined, ctx.branch);
+    const focus = agent.id === 'issa' ? snap : { ...snap, myReport: runDailyCycle(today(), ctx.branch).reports[agent.id] };
+    const answer = await askAgent(agent, q, focus, history, brandOf(ctx.branch).name);
+    insert('ai_chats', { user_id: ctx.user.id, agent: agent.id, role: 'user', content: q });
+    insert('ai_chats', { user_id: ctx.user.id, agent: agent.id, role: 'assistant', content: answer });
+    return { answer, agent: agent.id };
   });
 
-  r.get('/api/ai/chat', perm('ai.use'), (ctx) => all('SELECT role, content, created_at FROM ai_chats WHERE user_id = ? ORDER BY id DESC LIMIT 30', [ctx.user.id]).reverse());
+  r.get('/api/ai/chat', perm('ai.use'), (ctx) => all('SELECT role, content, created_at FROM ai_chats WHERE user_id = ? AND agent = ? ORDER BY id DESC LIMIT 30', [ctx.user.id, agentOf(ctx.query.agent)?.id || 'issa']).reverse());
+
+  r.post('/api/ai/test', perm('settings.manage'), async () => {
+    const t = Date.now();
+    const answer = await askAgent(agentOf('issa'), 'عرّف بنفسك بجملة واحدة.', {}, []);
+    return { ok: true, ms: Date.now() - t, answer };
+  });
+
+  // the agent's own written opinion on today's report (cached per day; refresh on demand)
+  r.post('/api/ai/insight/:agent', perm('ai.use'), async (ctx) => {
+    const agent = agentOf(ctx.params.agent);
+    if (!agent) throw bad('موظف غير معروف');
+    const date = ctx.body.date || today();
+    const cached = one('SELECT content, created_at FROM ai_insights WHERE date = ? AND agent = ? AND branch_id = ? ORDER BY id DESC LIMIT 1', [date, agent.id, ctx.branch]);
+    if (cached && !ctx.body.refresh) return { ...cached, cached: true };
+    const cycle = runDailyCycle(date, ctx.branch);
+    const snap = snapshotForLLM(date, ctx.branch);
+    const content = await agentInsight(agent, cycle.reports[agent.id], { date, today: snap.today, last30: snap.last30, team: agent.id === 'issa' ? snap.agents : undefined }, brandOf(ctx.branch).name);
+    run('DELETE FROM ai_insights WHERE date = ? AND agent = ? AND branch_id = ?', [date, agent.id, ctx.branch]);
+    insert('ai_insights', { branch_id: ctx.branch, date, agent: agent.id, content });
+    return { content, created_at: nowLocal() };
+  });
 
   r.get('/api/ai/design/:dept', perm('ai.use'), (ctx) => {
     const cycle = runDailyCycle(today(), ctx.branch);

@@ -4,6 +4,7 @@ import { bad, notFound, required, num, str, send } from '../core/http.js';
 import { cleanImage, withImageUrl } from '../lib/util.js';
 import { requireAuth, perm, audit, can, allowedBranches, ownRow, userBranches } from '../core/auth.js';
 import { DEPTS } from '../lib/analytics.js';
+import { envKeySet } from '../lib/llm.js';
 import { branchEinvoice } from '../bootstrap.js';
 import { DEFAULT_SETTINGS } from '../bootstrap.js';
 
@@ -13,7 +14,7 @@ const mask = (s) => (s ? '••••' + String(s).slice(-4) : '');
 export function safeSettings() {
   const s = allSettings();
   for (const [a, b] of SECRET_PATHS) if (s[a]) s[a] = { ...s[a], [b]: mask(s[a][b]), [`${b}_set`]: !!s[a][b] };
-  if (s.ai) s.ai.env_key = !!process.env.ANTHROPIC_API_KEY;
+  if (s.ai) s.ai.env_key = envKeySet();
   return s;
 }
 

@@ -190,6 +190,12 @@ CREATE TABLE IF NOT EXISTS ai_decisions (
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS ai_insights (
+  id INTEGER PRIMARY KEY, branch_id INTEGER, date TEXT, agent TEXT, content TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_ai_ins ON ai_insights(date, agent, branch_id);
+
 CREATE TABLE IF NOT EXISTS ai_chats (
   id INTEGER PRIMARY KEY, user_id INTEGER, agent TEXT, role TEXT, content TEXT,
   created_at TEXT DEFAULT (datetime('now','localtime'))

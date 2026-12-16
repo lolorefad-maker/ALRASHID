@@ -175,15 +175,14 @@ export default async function (el, _, { setSub }) {
     } else {
       const keys = can('apikeys.manage') ? await api('/apikeys') : [];
       const ai = s.ai;
-      setSub('Claude للمحادثة الذكية + مفاتيح API لربط أي نظام ذكاء اصطناعي');
+      setSub('الراشد AI — النموذج الذكي الخاص بالمركز + مفاتيح API لربط أي نظام');
       el.innerHTML = String(html`${head}<div class="grid g2">
-        ${can('settings.manage') ? html`<form class="card pad form" data-key="ai"><h3 style="margin:0;font-size:15px">${icon('spark', 'sm')} المدير الذكي (Claude)</h3>
-          <div class="small muted">كل تقارير الموظفين الافتراضيين تعمل بدون مفتاح لأنها تُحسب من بياناتك مباشرة. مفتاح Claude يضيف المحادثة الحرة مع "عيسى".</div>
-          <label class="check"><input type="checkbox" name="enabled" ${ai.enabled ? 'checked' : ''}> تفعيل المحادثة الذكية</label>
-          <label class="field"><span>Anthropic API Key ${ai.env_key ? html`<span class="badge good">موجود في متغيرات البيئة</span>` : ''}</span><input class="input" type="password" name="api_key" value="${ai.api_key}" dir="ltr" placeholder="sk-ant-..." autocomplete="new-password"></label>
-          <label class="field"><span>النموذج</span><input class="input" name="model" value="${ai.model}" dir="ltr"></label>
-          <label class="field"><span>مستوى التفكير</span><select class="input" name="effort">${['low', 'medium', 'high'].map((x) => html`<option ${ai.effort === x ? 'selected' : ''}>${x}</option>`)}</select></label>
-          <div><button class="btn primary">حفظ</button></div></form>` : ''}
+        ${can('settings.manage') ? html`<form class="card pad form" data-key="ai"><h3 style="margin:0;font-size:15px">${icon('spark', 'sm')} الراشد AI</h3>
+          <div class="small muted">النموذج الذكي الخاص بالراشد: يربط الموظفين الافتراضيين التسعة بالمحادثة الحرة ويكتب رأي كل واحد منهم في تقريره اليومي، ويقرأ لوحات السيارات من صور الكاميرا عند ضعف الثقة. كل التقارير تعمل حتى بدون تفعيله.</div>
+          <label class="check"><input type="checkbox" name="enabled" ${ai.enabled !== false ? 'checked' : ''}> تفعيل الراشد AI</label>
+          <label class="field"><span>مفتاح التفعيل ${ai.env_key ? html`<span class="badge good">مضبوط على الخادم</span>` : ai.api_key_set ? html`<span class="badge good">محفوظ</span>` : ''}</span><input class="input" type="password" name="api_key" value="${ai.api_key}" dir="ltr" placeholder="${ai.env_key ? 'مضبوط على الخادم — اتركه فارغاً' : ''}" autocomplete="new-password"></label>
+          <label class="field"><span>مستوى النموذج</span><select class="input" name="tier">${[['fast', 'سريع — ردود خلال ثوانٍ (موصى به)'], ['smart', 'ذكي — تحليل أعمق وأبطأ'], ['pro', 'متقدم — أعلى دقة (حسب الاشتراك)']].map(([v, t]) => html`<option value="${v}" ${(ai.tier || 'fast') === v ? 'selected' : ''}>${t}</option>`)}</select></label>
+          <div class="row" style="gap:8px"><button class="btn primary">حفظ</button><button type="button" class="btn ghost" data-ai-test>${icon('spark', 'sm')} اختبار الاتصال</button><span class="small" id="aiTest"></span></div></form>` : ''}
         ${can('apikeys.manage') ? html`<div class="card pad"><div class="row"><h3 style="margin:0;font-size:15px" class="grow">${icon('key', 'sm')} واجهة الربط البرمجية (API)</h3><button class="btn sm primary" data-new-key>${icon('plus', 'sm')} مفتاح جديد</button></div>
           <div class="small muted mt-s">لربط أي وكيل ذكاء اصطناعي أو نظام خارجي (تقارير، Power BI، أتمتة). الوثائق: <a href="/api/v1/openapi.json" target="_blank" class="ltr"><b>/api/v1/openapi.json</b></a></div>
           <pre class="small" style="background:var(--bg-2);padding:10px;border-radius:10px;direction:ltr;text-align:left;overflow:auto">curl -H "Authorization: Bearer rk_..." ${esc(location.origin)}/api/v1/summary</pre>
@@ -310,6 +309,12 @@ export default async function (el, _, { setSub }) {
     });
   }
   on(el, 'click', '[data-new-user]', () => userModal());
+  on(el, 'click', '[data-ai-test]', async (e, b) => {
+    const out = $('#aiTest', el); b.disabled = true; out.textContent = 'جارٍ الاختبار…';
+    try { const r = await api('/ai/test', { method: 'POST', body: {} }); out.innerHTML = String(html`<span class="c-good">✓ يعمل — رد خلال ${(r.ms / 1000).toFixed(1)} ث</span>`); out.title = r.answer; }
+    catch (err) { out.innerHTML = String(html`<span class="c-bad">${err.message}</span>`); }
+    b.disabled = false;
+  });
   on(el, 'click', '[data-new-key]', async () => {
     const m = modal({
       title: 'مفتاح API جديد',

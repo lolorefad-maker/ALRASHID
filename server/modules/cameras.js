@@ -145,7 +145,7 @@ export default (r) => {
     if ((b.verify === true || (b.verify !== false && lowConf)) && b.image && llmAvailable()) {
       const m = String(b.image).match(/^data:(image\/\w+);base64,(.+)$/);
       vision = m ? await readPlateVision(m[2], m[1]) : null;
-      if (vision?.plate && (!b.plate || vision.confidence > num(b.confidence))) result = { ...vision, engine: 'claude-vision' };
+      if (vision?.plate && (!b.plate || vision.confidence > num(b.confidence))) result = { ...vision, engine: 'ai-vision' };
     }
     const ev = ingestEvent(device, { ...result, direction: b.direction || device.direction, image: b.image, truth_plate: b.truth_plate });
     return { ...ev, read: result, edge: { plate: b.plate, confidence: b.confidence }, vision };

@@ -473,7 +473,7 @@ export class PlateTracker {
     const short = fused.replace('-', '').length <= 5;
     // accept: several frames agree, or one very strong read; short plates need more evidence (they look like a plate missing digits)
     const need = short ? 3 : 2;
-    // every character must be clearly decided (margin) — otherwise the plate goes to review / Claude Vision instead of opening the wrong car
+    // every character must be clearly decided (margin) — otherwise the plate goes to review / AI vision instead of opening the wrong car
     const accepted = margin >= 0.3 && ((agreeObs.length >= need && confidence >= (short ? 0.75 : 0.65)) || (!short && agreeObs.length >= 1 && obs.length <= 2 && agreeObs.some((o) => o.plate && o.conf >= 0.9)));
     Object.assign(out, { plate: accepted ? fused : null, raw: fused, confidence: +confidence.toFixed(3), agree: agreeObs.length, margin: +margin.toFixed(3), format: group[0].format, candidates: cands.length,
       best: [...agreeObs].sort((a, b) => w(b) - w(a))[0] || null });

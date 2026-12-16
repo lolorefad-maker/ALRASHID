@@ -1,4 +1,4 @@
-// Smart camera station: live entrance camera (simulator or a real webcam) + on-device ANPR + optional Claude Vision double-check
+// Smart camera station: live entrance camera (simulator or a real webcam) + on-device ANPR + optional AI vision double-check
 import { api, html, icon, $, $$, on, int, pct, plate as plateTag, state, can, toast, errToast, ftime, esc } from '../lib.js';
 import { anpr, drawGray, drawMask, drawPlateBin, PlateTracker, loadModel, MODEL } from '../cv.js';
 import { TRAIN_FONTS, HOLDOUT_FONT, availableFonts } from '../ocr-train.js';
@@ -59,7 +59,7 @@ export async function stationTab(el, head, setSub) {
             <label class="check"><input type="checkbox" id="send" ${inDevices.length && can('cameras.manage') ? '' : 'disabled'}> إرسال القراءات للنظام (فتح أوامر عمل تلقائياً)</label><span class="xs muted" id="sendHint">المحاكي للتجربة فقط — سياراته لا تدخل سجلات المركز إلا إذا فعّلت الإرسال</span>
             <label class="check"><input type="checkbox" id="autodir" checked> تحديد الدخول/الخروج من حركة السيارة</label><select class="input" id="approach" style="width:auto;height:32px" title="تركيب الكاميرا"><option value="in">المقتربة = دخول</option><option value="out">المقتربة = خروج</option></select>
             <select class="input" id="dev" style="width:220px;height:32px">${inDevices.map((d) => html`<option value="${d.id}">${d.name}</option>`)}</select>
-            <label class="check"><input type="checkbox" id="verify" ${acc.vision ? 'checked' : 'disabled'}> تحقق مزدوج بـ Claude Vision عند ضعف الثقة ${acc.vision ? '' : html`<span class="faint">(أضف مفتاح Claude)</span>`}</label>
+            <label class="check"><input type="checkbox" id="verify" ${acc.vision ? 'checked' : 'disabled'}> تحقق مزدوج برؤية الراشد AI عند ضعف الثقة ${acc.vision ? '' : html`<span class="faint">(فعّل الراشد AI)</span>`}</label>
           </div>
         </div>
         <div class="card pad"><b class="small">مراحل المعالجة لآخر سيارة</b>
@@ -308,7 +308,7 @@ export async function stationTab(el, head, setSub) {
     const mot = fused ? { approaching: 'مقتربة · نمرة أمامية', receding: 'مبتعدة · نمرة خلفية', static: 'واقفة', unknown: '—' }[fused.motion] : null;
     list.insertAdjacentHTML('afterbegin', String(html`<div class="read-row">${image ? html`<img src="${image}" alt="">` : ''}
       <div><div class="row" style="gap:6px">${final ? plateTag(final) : html`<span class="badge warn">غير مقروءة</span>`}${truth ? (final === truth ? html`<span class="c-good b">✓</span>` : html`<span class="c-bad b">✗ ${truth}</span>`) : ''}${dir ? html`<span class="badge ${dir === 'in' ? 'ok' : ''}">${dir === 'in' ? 'دخول' : 'خروج'}</span>` : ''}</div>
-        <div class="xs muted mt-s">${engine === 'claude-vision' ? 'Claude Vision' : 'المحرك المحلي'} · ثقة ${Math.round((conf || 0) * 100)}%${fused ? ` · ${fused.frames} إطار (${fused.agree} متفق) · ${mot}` : ''}${ms != null ? ` · ${ms}ms` : ''} · ${ftime(new Date())}</div></div>
+        <div class="xs muted mt-s">${(engine === 'ai-vision' || engine === 'claude-vision') ? 'رؤية الراشد AI' : 'المحرك المحلي'} · ثقة ${Math.round((conf || 0) * 100)}%${fused ? ` · ${fused.frames} إطار (${fused.agree} متفق) · ${mot}` : ''}${ms != null ? ` · ${ms}ms` : ''} · ${ftime(new Date())}</div></div>
       <div>${server?.visit?.invoice_id ? html`<a class="btn xs" href="#/job/${server.visit.invoice_id}">أمر العمل</a>` : ''}</div></div>`));
     while (list.children.length > 40) list.lastChild.remove();
   }
@@ -382,7 +382,7 @@ export async function stationTab(el, head, setSub) {
       } catch (err) { return toast('تعذر فتح الكاميرا: ' + err.message, 'err'); }
       $('#verify', box).checked = !$('#verify', box).disabled;
       $('#send', box).checked = !$('#send', box).disabled; // a real camera reports real cars
-      toast('وضع الكاميرا الحقيقية: وجّه الكاميرا للوحة واضغط "التقاط وقراءة". للوحات الحقيقية يُستخدم Claude Vision للقراءة النهائية.');
+      toast('وضع الكاميرا الحقيقية: وجّه الكاميرا للوحة واضغط "التقاط وقراءة". للوحات الحقيقية تُستخدم رؤية الراشد AI للقراءة النهائية.');
     } else if (v === 'video') { $('#send', box).checked = false; }
     else { stream?.getTracks().forEach((t) => t.stop()); stream = null; vid.pause(); $('#send', box).checked = false; } // simulated cars stay out of the books by default
     opt.src = v; car = null; pass = null; tracker.flush(0, true); hx.clearRect(0, 0, W, H);
@@ -480,6 +480,6 @@ export async function stationTab(el, head, setSub) {
     const cls = (a) => (a >= 95 ? 'c-good' : a >= 85 ? 'c-warn' : 'c-bad');
     $('#benchOut', box).innerHTML = String(html`<table class="tbl"><thead><tr><th>الحالة</th><th class="n">قبل (قوالب)</th><th class="n">بعد (نموذج مدرّب${r.some((x) => x.tracked) ? ' + تتبع' : ''})</th><th class="n">خطأ</th><th class="n">الاتجاه</th></tr></thead><tbody>
       ${r.map((x) => html`<tr><td>${x.label}</td><td class="n ${cls(x.by.templates.acc)}">${pct(x.by.templates.acc)}</td><td class="n b ${cls(x.by.model.acc)}">${pct(x.by.model.acc)}</td><td class="n ${x.by.model.wrong ? 'c-bad' : ''}">${x.by.model.wrong}</td><td class="n">${x.by.model.dir != null ? pct(x.by.model.dir) : '—'}</td></tr>`)}</tbody></table>
-      <div class="xs muted mt-s">${n} سيارة لكل حالة، نفس السيارات للمحركين. "قبل" = المطابقة بالقوالب على إطار واحد. غير المقروءة لا تفتح أمر عمل بالخطأ — تُراجع أو يقرأها Claude Vision.</div>`);
+      <div class="xs muted mt-s">${n} سيارة لكل حالة، نفس السيارات للمحركين. "قبل" = المطابقة بالقوالب على إطار واحد. غير المقروءة لا تفتح أمر عمل بالخطأ — تُراجع أو يقرأها رؤية الراشد AI.</div>`);
   });
 }

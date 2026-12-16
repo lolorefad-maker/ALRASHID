@@ -1,6 +1,20 @@
 // The virtual AI office (Al-Rashed AI Group)
 import { api, html, raw, icon, $, $$, on, can, toast, errToast, fdate, dayName, empty, esc, today, addDays, state } from '../lib.js';
 
+// light formatting for AI text: **bold**, bullets, line breaks (escaped first)
+const fmt = (t) => raw(esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^\s*[*-]\s+/gm, '• ').replace(/^#+\s*/gm, '').replace(/\*/g, ''));
+const SUGGEST = {
+  issa: ['لخص لي أداء اليوم بثلاث نقاط', 'أي قسم يحتاج تدخل مني؟', 'كيف أزيد الربح الأسبوع القادم؟'],
+  omar: ['هل في فروقات بالصندوق اليوم؟', 'أي قسم أعلى ربح صافي؟', 'شو أكبر مصروف هالشهر؟'],
+  youssef: ['متى وقت الذروة اليوم؟', 'بحتاج عامل إضافي؟', 'كم مدة الخدمة بالمتوسط؟'],
+  ahmad: ['شو الأصناف اللي رح تخلص؟', 'في بضاعة راكدة؟', 'جهزلي طلب شراء مقترح'],
+  layan: ['اقترح عرض للقسم الأضعف', 'اكتبلي إعلان فيسبوك للمغسلة', 'كيف نرجّع العملاء المنقطعين؟'],
+  sara: ['اقترح فكرة تصميم لعرض الأسبوع', 'شو النص المناسب للبوستر؟', 'أي ألوان تناسب عرض الزيوت؟'],
+  khaled: ['أي خدمة أربح وحدة؟', 'وين أستثمر وقت العمال؟', 'أي منتج هامشه ضعيف؟'],
+  noor: ['شو الخدمة الجديدة اللي بتنصحني فيها؟', 'شو أنواع السيارات الأكثر عندنا؟', 'كيف سلوك العملاء الدائمين؟'],
+  zaid: ['في سيارات دخلت بدون فاتورة؟', 'في خصومات أو إلغاءات غير طبيعية؟', 'شو لازم أراجع اليوم؟'],
+};
+
 const LV = { alert: 'var(--bad)', warn: 'var(--warn)', info: 'var(--info)', good: 'var(--good)' };
 
 export default async function (el, _, { setSub }) {
@@ -19,7 +33,7 @@ export default async function (el, _, { setSub }) {
     const issues = (id) => reports[id].findings.filter((f) => f.level === 'alert' || f.level === 'warn').length;
     el.innerHTML = String(html`
     <div class="row wrap mb"><div class="seg">${[0, -1, -2].map((d) => html`<button data-date="${addDays(today(), d)}" class="${date === addDays(today(), d) ? 'on' : ''}">${d === 0 ? 'اليوم' : d === -1 ? 'أمس' : 'قبل يومين'}</button>`)}</div><span class="grow"></span>
-      <span class="badge gold">${icon('spark', 'sm')} ${data.llm ? 'Claude متصل — يمكنك سؤال المدير الذكي' : 'التحليل يعمل من البيانات · أضف مفتاح Claude للمحادثة'}</span></div>
+      <span class="badge gold">${icon('spark', 'sm')} ${data.llm ? `${data.brand} متصل — اسأل أي موظف` : 'التقارير تعمل من البيانات · فعّل الراشد AI للمحادثة'}</span></div>
     <div class="grid g3">
       <div class="span2 col" style="gap:16px">
         <div class="card pad">
@@ -37,7 +51,8 @@ export default async function (el, _, { setSub }) {
               ${f.action === 'lapsed' ? html`<div class="mt-s"><a class="btn xs" href="#/customers">${icon('users', 'sm')} قائمة العملاء</a></div>` : ''}</div></div>`)}
             ${sel === 'youssef' && r.forecast?.hours ? html`<div class="mt"><div class="xs muted mb">متوسط عدد السيارات المتوقع لكل ساعة اليوم</div>${hourBars(r.forecast)}</div>` : ''}
             ${sel === 'sara' || sel === 'layan' ? designs(reports.sara.designs) : ''}
-            ${sel === 'issa' ? html`<div class="mt">${chatBox()}</div>` : ''}
+            ${insightBox(a)}
+            <div class="mt">${chatBox(a)}</div>
           </div>
         </div>
       </div>
@@ -60,7 +75,8 @@ export default async function (el, _, { setSub }) {
           </div></div>
       </div>
     </div>`);
-    if (sel === 'issa') loadChat();
+    loadChat();
+    if (data.llm && !data.insights?.[sel]) loadInsight(sel);
   }
   const hourBars = (fc) => {
     const max = Math.max(1, ...fc.hours.map((h) => h.avg));
@@ -70,33 +86,51 @@ export default async function (el, _, { setSub }) {
       <div class="poster">${raw(d.svg)}</div>
       <div class="xs muted" style="white-space:pre-wrap">${d.caption || ''}</div>
       <div class="row"><a class="btn xs" href="/api/ai/design/${d.dept}?branch=${state.meta.branch?.id || ''}" download>${icon('download', 'sm')} تنزيل التصميم</a><button class="btn xs ghost" data-copy="${d.caption || ''}">${icon('file', 'sm')} نسخ النص</button></div></div>`)}</div>` : '');
-  const chatBox = () => html`<div class="hr"></div><b class="small">اسأل عيسى (المدير الذكي)</b>
+  const insightBox = (a) => {
+    const ins = data.insights?.[a.id];
+    if (!data.llm && !ins) return '';
+    return html`<div class="alert alert-info mt" style="flex-direction:column;align-items:stretch;gap:6px">
+      <div class="row"><b class="small grow">${icon('spark', 'sm')} رأي ${a.name} — ${data.brand || 'الراشد AI'}</b>${data.llm ? html`<button class="btn xs ghost" data-insight-refresh title="تحديث">${icon('refresh', 'sm')}</button>` : ''}</div>
+      <div class="small" id="insight" style="white-space:pre-wrap">${ins ? fmt(ins.content) : html`<span class="spin" style="width:14px;height:14px;display:inline-block;border-width:2px"></span> ${a.name} يكتب رأيه في تقرير اليوم…`}</div></div>`;
+  };
+  async function loadInsight(id, refresh = false) {
+    const box = $('#insight', el);
+    if (box && refresh) box.innerHTML = String(html`<span class="spin" style="width:14px;height:14px;display:inline-block;border-width:2px"></span> جارٍ التحديث…`);
+    try {
+      const r = await api('/ai/insight/' + id, { method: 'POST', body: { date, refresh } });
+      (data.insights ||= {})[id] = r;
+      if (sel === id) { const b = $('#insight', el); if (b) b.innerHTML = String(fmt(r.content)); }
+    } catch (e) { const b = $('#insight', el); if (b && sel === id) b.innerHTML = String(html`<span class="muted">${e.message}</span>`); }
+  }
+  const chatBox = (a) => html`<div class="hr"></div><b class="small">اسأل ${a.name} (${a.title})</b>
     <div class="chat mt-s" id="chat"></div>
-    ${data.llm ? html`<form class="row mt-s" id="askf"><input class="input" id="askq" placeholder="مثال: ليش أرباح البناشر قليلة هالشهر؟ شو أعمل؟" autocomplete="off"><button class="btn primary">${icon('send', 'sm')}</button></form>
-      <div class="row wrap mt-s" style="gap:6px">${['لخص لي أداء اليوم بثلاث نقاط', 'أي قسم يحتاج تدخل مني؟', 'كيف أزيد الربح الأسبوع القادم؟'].map((s) => html`<button class="btn xs" data-suggest="${s}">${s}</button>`)}</div>`
-      : html`<div class="alert alert-info mt-s"><span class="ic-box">${icon('key', 'sm')}</span><div class="small">للمحادثة الحرة مع المدير الذكي أضف مفتاح Claude API من <a href="#/settings?tab=ai"><b>الإعدادات ← الذكاء الاصطناعي</b></a>. كل التقارير أعلاه تعمل بدون مفتاح.</div></div>`}`;
+    ${data.llm ? html`<form class="row mt-s" id="askf"><input class="input" id="askq" placeholder="اكتب سؤالك لـ${a.name}…" autocomplete="off"><button class="btn primary">${icon('send', 'sm')}</button></form>
+      <div class="row wrap mt-s" style="gap:6px">${(SUGGEST[a.id] || SUGGEST.issa).map((s) => html`<button class="btn xs" data-suggest="${s}">${s}</button>`)}</div>`
+      : html`<div class="alert alert-info mt-s"><span class="ic-box">${icon('key', 'sm')}</span><div class="small">للمحادثة الحرة مع الموظفين الأذكياء فعّل الراشد AI من <a href="#/settings?tab=ai"><b>الإعدادات ← الذكاء الاصطناعي</b></a>. كل التقارير أعلاه تعمل بدون مفتاح.</div></div>`}`;
   async function loadChat() {
     const box = $('#chat', el);
     if (!box) return;
     try {
-      const msgs = await api('/ai/chat');
-      box.innerHTML = String(html`${msgs.map((m) => html`<div class="msg ${m.role}">${m.content}</div>`)}`);
+      const msgs = await api('/ai/chat?agent=' + sel);
+      box.innerHTML = String(html`${msgs.map((m) => html`<div class="msg ${m.role}">${m.role === 'assistant' ? fmt(m.content) : m.content}</div>`)}`);
       box.scrollTop = box.scrollHeight;
     } catch {}
   }
   async function ask(q) {
     const box = $('#chat', el);
-    box.insertAdjacentHTML('beforeend', String(html`<div class="msg user">${q}</div><div class="msg assistant" id="typing"><span class="spin" style="width:16px;height:16px;display:inline-block;border-width:2px"></span> عيسى يحلل البيانات…</div>`));
+    const who = data.agents.find((x) => x.id === sel);
+    box.insertAdjacentHTML('beforeend', String(html`<div class="msg user">${q}</div><div class="msg assistant" id="typing"><span class="spin" style="width:16px;height:16px;display:inline-block;border-width:2px"></span> ${who.name} يحلل البيانات…</div>`));
     box.scrollTop = box.scrollHeight;
     try {
-      const r = await api('/ai/ask', { method: 'POST', body: { question: q } });
-      $('#typing', el).outerHTML = String(html`<div class="msg assistant">${r.answer}</div>`);
+      const r = await api('/ai/ask', { method: 'POST', body: { question: q, agent: who.id } });
+      const t = $('#typing', el); if (t) t.outerHTML = String(html`<div class="msg assistant">${fmt(r.answer)}</div>`);
     } catch (e) { $('#typing', el)?.remove(); errToast(e); }
     box.scrollTop = box.scrollHeight;
   }
   on(el, 'click', '[data-agent]', (e, d) => { sel = d.dataset.agent; render(); });
   on(el, 'click', '[data-date]', (e, b) => { date = b.dataset.date; load(); });
   on(el, 'click', '[data-copy]', async (e, b) => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('تم نسخ النص'); } catch { toast('تعذر النسخ', 'err'); } });
+  on(el, 'click', '[data-insight-refresh]', () => loadInsight(sel, true));
   on(el, 'click', '[data-suggest]', (e, b) => ask(b.dataset.suggest));
   el.addEventListener('submit', (e) => { if (e.target.id === 'askf') { e.preventDefault(); const q = $('#askq', el).value.trim(); if (q) { $('#askq', el).value = ''; ask(q); } } });
   on(el, 'click', '[data-dec]', async (e, b) => {
