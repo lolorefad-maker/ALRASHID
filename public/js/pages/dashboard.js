@@ -8,9 +8,15 @@ export default async function (el, _, { setSub }) {
   const keys = depts.map((x) => ({ key: x.code, label: x.name, color: x.color }));
   const nowH = new Date().getHours();
 
-  const off = can('backup.manage') ? await api('/backups/offsite').catch(() => null) : null;
+  // "remind me later" hides the backup warning for 7 days on this device
+  const snoozed = Number(localStorage.getItem('bk_snooze') || 0) > Date.now();
+  const off = can('backup.manage') && !snoozed ? await api('/backups/offsite').catch(() => null) : null;
   el.innerHTML = String(html`
-  ${off && !off.healthy ? html`<a class="alert alert-warn mb" href="#/reports?tab=backup" style="display:flex"><span class="ic-box">${icon('alert', 'sm')}</span><div class="grow small"><b>النسخ الاحتياطي غير آمن:</b> ${off.warning}. اضغط لإعداد نسخة خارجية مشفرة (Google Drive / OneDrive / R2).</div></a>` : ''}
+  ${off && !off.healthy ? html`<div class="alert ${off.demo ? 'alert-info' : 'alert-warn'} mb" data-bkwarn style="display:flex"><span class="ic-box">${icon('alert', 'sm')}</span>
+    <div class="grow small">${off.demo
+      ? html`<b>نسخة تجريبية:</b> البيانات هنا تجريبية وتُعاد عند كل تشغيل، فما في داعي للنسخ الاحتياطي الآن. عند التشغيل الحقيقي فعّل نسخة خارجية حتى ما تضيع البيانات لو تعطل الجهاز.`
+      : html`<b>النسخ الاحتياطي غير آمن:</b> ${off.warning}. الحل: اربط مجلد Google Drive / OneDrive أو حساب تخزين سحابي (R2/S3) — النظام يرفع نسخة مشفرة تلقائياً كل يوم.`}
+      <div class="row mt" style="gap:8px"><a class="btn xs primary" href="#/reports?tab=backup">إعداد النسخة الخارجية</a><button class="btn xs ghost" data-bksnooze>ذكّرني بعد أسبوع</button></div></div></div>` : ''}
   <div class="grid g4">
     <div class="card kpi hero">
       <div class="lbl">${icon('wallet', 'sm')} إيرادات اليوم</div>
@@ -112,6 +118,7 @@ export default async function (el, _, { setSub }) {
     </div>
   </div>`);
 
+  el.querySelector('[data-bksnooze]')?.addEventListener('click', () => { localStorage.setItem('bk_snooze', String(Date.now() + 7 * 864e5)); el.querySelector('[data-bkwarn]')?.remove(); });
   clearInterval(window.__dashTimer);
   window.__dashTimer = setInterval(() => { if (location.hash === '' || location.hash === '#/') import('../app.js').then((m) => m.rerender()); else clearInterval(window.__dashTimer); }, 60000);
 }

@@ -134,7 +134,7 @@ export default async function (el, _, { setSub }) {
       setSub(`${users.length} مستخدم`);
       el.innerHTML = String(html`${head}<div class="row mb"><span class="grow"></span><button class="btn primary" data-new-user>${icon('plus')} مستخدم جديد</button></div>
         <div class="card">${table([
-          { label: 'المستخدم', render: (r) => html`<b>${r.name}</b><div class="xs muted ltr">${r.username}</div>` }, { label: 'الدور', render: (r) => html`<span class="badge ${r.role === 'owner' ? 'gold' : ''}">${r.roleName}</span>` },
+          { label: 'المستخدم', render: (r) => html`<b>${r.name}</b><div class="xs muted ltr">${r.username}</div>` }, { label: 'الدور', render: (r) => html`<span class="badge ${r.role === 'owner' ? 'gold' : ''}">${r.roleName}</span>${r.extra_perms?.length ? html` <span class="badge info" title="صلاحيات إضافية">+${r.extra_perms.length}</span>` : ''}` },
           { label: 'الفروع', render: (r) => (r.branches?.length ? r.branches.map((b) => html`<span class="badge">${state.meta.branches.find((x) => x.id === b)?.short_name || '#' + b}</span> `) : html`<span class="badge gold">كل الفروع</span>`) },
           { label: 'الأقسام', render: (r) => (r.depts.length ? r.depts.map(deptChip) : html`<span class="faint small">كل الأقسام</span>`) },
           { label: 'آخر دخول', render: (r) => html`<span class="small muted">${fdt(r.last_login_at)}</span>` },
@@ -221,11 +221,24 @@ export default async function (el, _, { setSub }) {
         ${state.meta.branches.length > 1 ? html`<div class="field full"><span>الفروع المسموحة (اتركها فارغة = كل الفروع)</span><div class="row wrap">${state.meta.branches.map((b) => html`<label class="check"><input type="checkbox" data-br="${b.id}" ${u.branches?.includes(b.id) ? 'checked' : ''}> ${b.name}</label>`)}</div></div>` : ''}
         <div class="field full"><span>الأقسام المسموحة (اتركها فارغة = كل الأقسام)</span><div class="row wrap">${state.meta.allDepartments.map((d) => html`<label class="check"><input type="checkbox" data-dep="${d.code}" ${u.depts?.includes(d.code) ? 'checked' : ''}> ${d.name}</label>`)}</div></div>
         <label class="field"><span>${u.id ? 'كلمة مرور جديدة (اختياري)' : 'كلمة المرور'}</span><input class="input" type="password" name="password" autocomplete="new-password" dir="ltr"><small>8 أحرف على الأقل — يُطلب تغييرها عند أول دخول</small></label>
-        ${u.id ? html`<label class="check" style="align-self:end"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> الحساب فعّال</label>` : ''}</form>
+        ${u.id ? html`<label class="check" style="align-self:end"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> الحساب فعّال</label>` : ''}
+        <div class="field full"><span>صلاحيات إضافية لهذا المستخدم <small class="muted">(فوق صلاحيات دوره — لا تشمل إدارة المستخدمين والإعدادات والنسخ الاحتياطي)</small></span><div class="row wrap" id="xp" style="gap:6px 14px"></div></div></form>
         ${u.id ? html`<div class="row wrap mt"><button class="btn sm" data-rlink>${icon('key', 'sm')} رابط إعادة تعيين كلمة المرور</button>
           ${u.totp_enabled && state.user.role === 'owner' ? html`<button class="btn sm ghost" data-r2fa>إلغاء التحقق بخطوتين (فقد موبايله)</button>` : ''}</div><div id="rl"></div>` : ''}`,
       footer: html`<button class="btn primary" data-save>حفظ</button><button class="btn ghost" data-close>إلغاء</button>`,
     });
+    // extra permissions = everything the granter has, minus what the chosen role already includes and owner-level powers
+    const drawExtras = () => {
+      const role = roles.roles.find((r) => r.code === $('[name=role]', m.el).value);
+      const have = new Set(role?.perms || []);
+      const boxes = [...m.el.querySelectorAll('[data-xp]')];
+      const keep = new Set(boxes.filter((c) => c.checked).map((c) => c.dataset.xp));
+      const opts = Object.entries(roles.permissions).filter(([p]) => !have.has(p) && !(roles.notGrantable || []).includes(p) && can(p));
+      $('#xp', m.el).innerHTML = opts.length ? String(html`${opts.map(([p, label]) => html`<label class="check small"><input type="checkbox" data-xp="${p}" ${keep.has(p) || (!m.el._xpInit && u.extra_perms?.includes(p)) ? 'checked' : ''}> ${label}</label>`)}`) : '<span class="xs muted">هذا الدور عنده كل الصلاحيات المتاحة</span>';
+      m.el._xpInit = true;
+    };
+    drawExtras();
+    on(m.el, 'change', '[name=role]', drawExtras);
     on(m.el, 'click', '[data-rlink]', async () => {
       try {
         const r = await api(`/users/${u.id}/reset-link`, { method: 'POST' });
@@ -244,6 +257,7 @@ export default async function (el, _, { setSub }) {
       f.depts = $$('[data-dep]', m.el).filter((c) => c.checked).map((c) => c.dataset.dep);
       if ($$('[data-br]', m.el).length) f.branches = $$('[data-br]', m.el).filter((c) => c.checked).map((c) => Number(c.dataset.br));
       f.employee_id = f.employee_id ? Number(f.employee_id) : null;
+      f.extra_perms = [...m.el.querySelectorAll('[data-xp]')].filter((c) => c.checked).map((c) => c.dataset.xp);
       if (u.id && !f.password) delete f.password;
       try { if (u.id) await api('/users/' + u.id, { method: 'PUT', body: f }); else await api('/users', { method: 'POST', body: f }); m.close(); toast('تم الحفظ'); load(); } catch (e) { errToast(e); }
     });

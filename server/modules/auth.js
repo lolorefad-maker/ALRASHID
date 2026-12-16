@@ -8,7 +8,7 @@ import { issueCode, redeemCode, tryPeer } from '../lib/sso.js';
 import { bad, notFound, required, str } from '../core/http.js';
 import {
   verifyPassword, hashPassword, createSession, destroySession, publicUser, parseCookies, checkLoginRate,
-  loginFailed, loginOk, requireAuth, perm, audit, ROLES, PERMISSIONS, listUsers, sha256, randomToken,
+  loginFailed, loginOk, requireAuth, perm, audit, ROLES, PERMISSIONS, listUsers, sha256, randomToken, NOT_GRANTABLE, can,
 } from '../core/auth.js';
 import { HttpError } from '../core/http.js';
 
@@ -194,7 +194,10 @@ export default (r) => {
   r.get('/api/roles', requireAuth, () => ({
     roles: Object.entries(ROLES).map(([code, v]) => ({ code, name: v.name, perms: v.perms })),
     permissions: PERMISSIONS,
+    notGrantable: NOT_GRANTABLE,
   }));
+  // extra permissions: only ones the granting user has themself, never owner-level powers
+  const cleanExtras = (ctx, list, role) => (Array.isArray(list) ? [...new Set(list)].filter((p) => PERMISSIONS[p] && !NOT_GRANTABLE.includes(p) && can(ctx.user, p) && !(ROLES[role]?.perms || []).includes(p)) : undefined);
 
   r.get('/api/users', perm('users.manage'), () => listUsers());
 
@@ -208,6 +211,7 @@ export default (r) => {
     const id = insert('users', {
       username: str(b.username, 50), name: str(b.name, 100), phone: str(b.phone, 20), password_hash: hashPassword(b.password), role: b.role,
       depts: JSON.stringify(Array.isArray(b.depts) ? b.depts : []), branches: JSON.stringify(Array.isArray(b.branches) ? b.branches.map(Number) : []), employee_id: b.employee_id || null, must_change_password: 1,
+      extra_perms: JSON.stringify(cleanExtras(ctx, b.extra_perms, b.role) || []),
     });
     audit(ctx, 'create', 'user', id, { summary: `إنشاء مستخدم ${b.username} (${ROLES[b.role].name})` });
     return { id };
@@ -215,7 +219,7 @@ export default (r) => {
 
   r.put('/api/users/:id', perm('users.manage'), (ctx) => {
     const id = Number(ctx.params.id);
-    const before = one('SELECT id, username, name, phone, role, depts, branches, active, employee_id FROM users WHERE id = ?', [id]);
+    const before = one('SELECT id, username, name, phone, role, depts, branches, extra_perms, active, employee_id FROM users WHERE id = ?', [id]);
     if (!before) throw notFound();
     const b = ctx.body;
     if (b.role && !ROLES[b.role]) throw bad('دور غير معروف');
@@ -224,7 +228,9 @@ export default (r) => {
     const patch = {
       name: b.name, phone: b.phone === undefined ? undefined : str(b.phone, 20), role: b.role, active: b.active === undefined ? undefined : b.active ? 1 : 0,
       depts: b.depts ? JSON.stringify(b.depts) : undefined, branches: Array.isArray(b.branches) ? JSON.stringify(b.branches.map(Number)) : undefined, employee_id: b.employee_id,
+      extra_perms: Array.isArray(b.extra_perms) ? JSON.stringify(cleanExtras(ctx, b.extra_perms, b.role || before.role)) : undefined,
     };
+    if (patch.extra_perms !== undefined && id === ctx.user.id && ctx.user.role !== 'owner') throw bad('لا يمكنك تعديل صلاحياتك بنفسك');
     if (b.password) {
       if (String(b.password).length < 8) throw bad('كلمة المرور 8 أحرف على الأقل');
       patch.password_hash = hashPassword(b.password);
@@ -232,7 +238,7 @@ export default (r) => {
     }
     update('users', id, patch);
     if (patch.active === 0 || b.password) run('DELETE FROM sessions WHERE user_id = ?', [id]);
-    const after = one('SELECT id, username, name, role, depts, branches, active, employee_id FROM users WHERE id = ?', [id]);
+    const after = one('SELECT id, username, name, role, depts, branches, extra_perms, active, employee_id FROM users WHERE id = ?', [id]);
     audit(ctx, 'update', 'user', id, { summary: `تعديل مستخدم ${before.username}${b.password ? ' (إعادة تعيين كلمة المرور)' : ''}`, before, after });
     return { ok: true };
   });

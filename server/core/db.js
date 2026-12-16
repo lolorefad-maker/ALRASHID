@@ -190,6 +190,13 @@ CREATE TABLE IF NOT EXISTS ai_decisions (
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS invoice_amendments (
+  id INTEGER PRIMARY KEY, branch_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL REFERENCES invoices(id), reason TEXT NOT NULL,
+  total_before REAL, total_after REAL, tax_delta REAL, rev_delta TEXT, cost_delta TEXT, base_posted INTEGER DEFAULT 1,
+  lines TEXT, user_id INTEGER, created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_amend_inv ON invoice_amendments(invoice_id);
+
 CREATE TABLE IF NOT EXISTS ai_insights (
   id INTEGER PRIMARY KEY, branch_id INTEGER, date TEXT, agent TEXT, content TEXT,
   created_at TEXT DEFAULT (datetime('now','localtime'))
@@ -311,7 +318,7 @@ CREATE TABLE IF NOT EXISTS loyalty_moves (
 CREATE INDEX IF NOT EXISTS ix_loyal_cust ON loyalty_moves(customer_id);
 CREATE TABLE IF NOT EXISTS offline_ops (op_id TEXT PRIMARY KEY, user_id INTEGER, kind TEXT, result TEXT, created_at TEXT DEFAULT (datetime('now','localtime')));
 `);
-for (const [t, c, def] of [['camera_devices', 'zone', "TEXT DEFAULT 'gate'"], ['camera_events', 'zone', "TEXT DEFAULT 'gate'"], ['camera_events', 'read_plate', 'TEXT'], ['external_sales', 'credit', 'REAL DEFAULT 0'], ['external_sales', 'collected', 'REAL DEFAULT 0'], ['users', 'phone', 'TEXT'], ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER DEFAULT 0'], ['users', 'totp_last_step', 'INTEGER DEFAULT 0'], ['users', 'recovery_codes', 'TEXT'], ['customers', 'no_messages', 'INTEGER DEFAULT 0'], ['invoices', 'public_token', 'TEXT'], ['invoices', 'points_discount', 'REAL DEFAULT 0'], ['invoices', 'points_used', 'INTEGER DEFAULT 0'], ['invoices', 'offline_ref', 'TEXT'], ['visits', 'offline_ref', 'TEXT'], ['services', 'image', 'TEXT'], ['items', 'image', 'TEXT']]) {
+for (const [t, c, def] of [['users', 'extra_perms', "TEXT DEFAULT '[]'"], ['camera_devices', 'zone', "TEXT DEFAULT 'gate'"], ['camera_events', 'zone', "TEXT DEFAULT 'gate'"], ['camera_events', 'read_plate', 'TEXT'], ['external_sales', 'credit', 'REAL DEFAULT 0'], ['external_sales', 'collected', 'REAL DEFAULT 0'], ['users', 'phone', 'TEXT'], ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER DEFAULT 0'], ['users', 'totp_last_step', 'INTEGER DEFAULT 0'], ['users', 'recovery_codes', 'TEXT'], ['customers', 'no_messages', 'INTEGER DEFAULT 0'], ['invoices', 'public_token', 'TEXT'], ['invoices', 'points_discount', 'REAL DEFAULT 0'], ['invoices', 'points_used', 'INTEGER DEFAULT 0'], ['invoices', 'offline_ref', 'TEXT'], ['visits', 'offline_ref', 'TEXT'], ['services', 'image', 'TEXT'], ['items', 'image', 'TEXT']]) {
   if (!db.prepare(`PRAGMA table_info(${t})`).all().some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
 }
 

@@ -9,6 +9,7 @@ import { perm, can, canDept, deptLimited, audit, userDepts, ownRow } from '../co
 import { minutesBetween, dateRange } from '../lib/util.js';
 import { nextInvoiceNumber } from '../bootstrap.js';
 import { moveStock } from './inventory.js';
+import { postPending, invoiceSplit } from '../lib/ledger.js';
 
 const PAY = ['cash', 'card', 'cliq', 'credit'];
 
@@ -36,6 +37,7 @@ export function getInvoice(id, user) {
   inv.payments = all('SELECT p.*, u.name user_name FROM payments p LEFT JOIN users u ON u.id = p.user_id WHERE p.invoice_id = ? ORDER BY p.id', [id]);
   inv.returns = all('SELECT r.*, u.name user_name, l.description FROM invoice_returns r LEFT JOIN users u ON u.id = r.user_id LEFT JOIN invoice_lines l ON l.id = r.line_id WHERE r.invoice_id = ? ORDER BY r.id', [id]);
   for (const l of inv.lines) l.returned = round3(inv.returns.filter((r) => r.line_id === l.id).reduce((a, r) => a + r.qty, 0));
+  inv.amendments = all('SELECT a.id, a.reason, a.total_before, a.total_after, a.lines, a.created_at, u.name user_name FROM invoice_amendments a LEFT JOIN users u ON u.id = a.user_id WHERE a.invoice_id = ? ORDER BY a.id', [id]).map((x) => ({ ...x, lines: parseJSON(x.lines, []) }));
   inv.balance = round3(inv.total - inv.paid);
   inv.stays = inv.visit_id ? staysForVisit(inv.visit_id) : [];
   inv.subscription = inv.status === 'draft' && inv.plate ? activeSubscription(inv.branch_id, inv.plate, 'wash') : null;
@@ -335,6 +337,75 @@ export default (r) => {
     });
     audit(ctx, 'payment', 'invoice', id, { summary: `قبض ${amount} د.أ على الفاتورة ${inv.number}` });
     return getInvoice(id, ctx.user);
+  });
+
+  // ---- amend an issued invoice: add something that was forgotten (new lines, stock, a balance to collect) ----
+  r.post('/api/invoices/:id/amend', perm('invoices.amend'), (ctx) => {
+    const id = Number(ctx.params.id);
+    const inv = ownRow('invoices', id, ctx, 'الفاتورة غير موجودة');
+    if (inv.status !== 'issued') throw bad('التعديل متاح على الفواتير الصادرة فقط (المسودة تُعدّل مباشرة، والملغاة لا تُعدّل)');
+    if (['submitted', 'accepted', 'reported', 'cleared'].includes(inv.einv_status)) throw bad('الفاتورة أُرسلت لنظام الفوترة الإلكترونية — أصدر فاتورة جديدة بالإضافة بدل تعديلها');
+    const reason = str(ctx.body.reason, 300);
+    if (!reason) throw bad('اكتب سبب التعديل (مثلاً: نسينا إضافة فلتر)');
+    const { dept, entries } = ctx.body;
+    if (!one('SELECT code FROM departments WHERE code = ?', [dept])) throw bad('قسم غير معروف');
+    if (!canDept(ctx.user, dept)) throw forbidden('لا تملك صلاحية على هذا القسم');
+    if (!Array.isArray(entries) || !entries.length) throw bad('لا توجد بنود');
+    if (entries.some((e) => num(e.discount) > 0) && !can(ctx.user, 'invoices.discount')) throw forbidden('منح الخصم يحتاج صلاحية');
+    // the original sale must be in the books first, so only the difference is posted for the amendment
+    let basePosted = 1;
+    try { postPending(inv.branch_id); } catch { /* reported in accounting */ }
+    if (!one("SELECT 1 x FROM journal_entries WHERE ref_type = 'invoice' AND ref_id = ?", [id])) basePosted = 0;
+    const groupId = crypto.randomUUID().slice(0, 8);
+    const result = tx(() => {
+      const before = one('SELECT * FROM invoices WHERE id = ?', [id]);
+      const sBefore = invoiceSplit(before);
+      const added = [];
+      for (const e of entries) {
+        const line = buildLine(e, dept, groupId, inv.branch_id);
+        line.meta = JSON.stringify({ ...parseJSON(line.meta, {}), amended: true });
+        const lineId = insert('invoice_lines', { invoice_id: id, ...line });
+        for (const c of e.consumables || []) {
+          const it = one('SELECT * FROM items WHERE id = ? AND branch_id = ?', [c.item_id, inv.branch_id]);
+          if (it && num(c.qty) > 0) insert('line_consumables', { line_id: lineId, item_id: it.id, qty: num(c.qty), unit_cost: it.cost });
+        }
+        added.push(lineId);
+      }
+      // stock for the new lines only (same rules as issuing)
+      const newLines = all(`SELECT * FROM invoice_lines WHERE id IN (${added.map(() => '?').join(',')})`, added);
+      const cons = all(`SELECT * FROM line_consumables WHERE line_id IN (${added.map(() => '?').join(',')})`, added);
+      const needs = new Map();
+      for (const l of newLines) if (l.item_id) needs.set(l.item_id, (needs.get(l.item_id) || 0) + l.qty);
+      for (const c of cons) needs.set(c.item_id, (needs.get(c.item_id) || 0) + c.qty);
+      const short = [];
+      for (const [itemId, q] of needs) { const it = one('SELECT name, qty, unit FROM items WHERE id = ?', [itemId]); if (it.qty + 1e-9 < q) short.push(`${it.name} (المتوفر ${round3(it.qty)} ${it.unit})`); }
+      if (short.length) throw bad('الكمية غير كافية في المخزون: ' + short.join('، '));
+      for (const l of newLines) {
+        if (!l.item_id) continue;
+        const it = one('SELECT cost FROM items WHERE id = ?', [l.item_id]);
+        run('UPDATE invoice_lines SET unit_cost = ? WHERE id = ?', [it.cost, l.id]);
+        moveStock({ item_id: l.item_id, type: 'sale', qty: -l.qty, ref_type: 'invoice', ref_id: id, user_id: ctx.user.id, note: 'إضافة على فاتورة صادرة' });
+      }
+      for (const c of cons) {
+        const it = one('SELECT cost FROM items WHERE id = ?', [c.item_id]);
+        run('UPDATE line_consumables SET unit_cost = ? WHERE id = ?', [it.cost, c.id]);
+        moveStock({ item_id: c.item_id, type: 'consume', qty: -c.qty, ref_type: 'invoice', ref_id: id, user_id: ctx.user.id, note: 'إضافة على فاتورة صادرة' });
+      }
+      recalc(id);
+      const after = one('SELECT * FROM invoices WHERE id = ?', [id]);
+      const sAfter = invoiceSplit(after);
+      const diff = (a, b) => Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k, round3((a[k] || 0) - (b[k] || 0))]).filter(([, v]) => Math.abs(v) > 0.0004));
+      const amendId = insert('invoice_amendments', {
+        branch_id: inv.branch_id, invoice_id: id, reason, total_before: before.total, total_after: after.total, tax_delta: round3(after.tax - before.tax),
+        rev_delta: JSON.stringify(diff(sAfter.rev, sBefore.rev)), cost_delta: JSON.stringify(diff(sAfter.cost, sBefore.cost)), base_posted: basePosted,
+        lines: JSON.stringify(newLines.map((l) => ({ id: l.id, description: l.description, qty: l.qty, total: l.line_total }))), user_id: ctx.user.id,
+      });
+      return { amendId, before: before.total, after: after.total };
+    });
+    try { postPending(inv.branch_id); } catch {}
+    const due = round3(result.after - inv.paid);
+    audit(ctx, 'amend', 'invoice', id, { summary: `تعديل فاتورة ${inv.number}: إضافة ${entries.length} بند — من ${result.before} إلى ${result.after} د.أ${due > 0 ? ` (متبقي ${due} د.أ)` : ''}`, reason, after: entries });
+    return { invoice: getInvoice(id, ctx.user), due, amendment: result.amendId };
   });
 
   // ---- void issued invoice (never hard-deleted) ----

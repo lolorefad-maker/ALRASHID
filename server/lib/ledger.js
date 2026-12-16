@@ -52,7 +52,7 @@ function post(branchId, date, refType, refId, memo, lines) {
 }
 
 /** revenue & cost per department for one invoice (tax-exclusive, invoice discount spread pro-rata) */
-function invoiceSplit(inv) {
+export function invoiceSplit(inv) {
   const lines = all('SELECT * FROM invoice_lines WHERE invoice_id = ?', [inv.id]);
   const cons = all('SELECT lc.qty, lc.unit_cost, l.dept FROM line_consumables lc JOIN invoice_lines l ON l.id = lc.line_id WHERE l.invoice_id = ?', [inv.id]);
   const net = round3(inv.total - inv.tax);
@@ -111,6 +111,21 @@ function postReturn(r) {
 }
 
 /** Post every operational document that has no journal entry yet. Returns number of new entries. */
+/** an amendment adds lines to an issued invoice: post only the difference (the original entry stays untouched) */
+function postAmend(a) {
+  const rev = JSON.parse(a.rev_delta || '{}'), cost = JSON.parse(a.cost_delta || '{}');
+  const inv = one('SELECT number, issued_at FROM invoices WHERE id = ?', [a.invoice_id]);
+  const side = (account, amount, label, dept, creditWhenPositive) => (amount >= 0 === creditWhenPositive ? { account, credit: Math.abs(amount), label, dept } : { account, debit: Math.abs(amount), label, dept });
+  const lines = [
+    side(acc('ar'), a.total_after - a.total_before, `إضافة على فاتورة ${inv.number}`, null, false),
+    ...Object.entries(rev).map(([d, v]) => side(revAcc(d), v, 'إضافة على فاتورة', d, true)),
+    side(acc('vat_out'), a.tax_delta, 'ضريبة مبيعات (إضافة)', null, true),
+    ...Object.entries(cost).map(([d, v]) => side(cogsAcc(d), v, 'تكلفة المواد (إضافة)', d, false)),
+    side(acc('inventory'), Object.values(cost).reduce((s, v) => s + v, 0), 'صرف من المخزون (إضافة)', null, true),
+  ];
+  return post(a.branch_id, a.created_at, 'invoice_amend', a.id, `تعديل فاتورة ${inv.number}: ${a.reason}`, lines);
+}
+
 export function postPending(branchId = null) {
   const B = (col) => (branchId ? ` AND ${col} = ${Number(branchId)}` : '');
   let n = 0;
@@ -119,6 +134,7 @@ export function postPending(branchId = null) {
                            AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.ref_type='invoice' AND j.ref_id=i.id) ORDER BY issued_at`)) n += postInvoice(inv) ? 1 : 0;
     for (const inv of all(`SELECT * FROM invoices i WHERE status = 'void' ${B('i.branch_id')}
                            AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.ref_type='invoice_void' AND j.ref_id=i.id)`)) n += postVoid(inv) ? 1 : 0;
+    for (const x of all(`SELECT * FROM invoice_amendments a WHERE base_posted = 1 ${B('a.branch_id')} AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.ref_type='invoice_amend' AND j.ref_id=a.id)`)) n += postAmend(x) ? 1 : 0;
     for (const x of all(`SELECT * FROM invoice_returns r WHERE 1=1 ${B('r.branch_id')} AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.ref_type='invoice_return' AND j.ref_id=r.id)`)) n += postReturn(x) ? 1 : 0;
     for (const p of all(`SELECT p.*, i.number FROM payments p LEFT JOIN invoices i ON i.id = p.invoice_id WHERE p.kind = 'collection' AND p.amount > 0 ${B('p.branch_id')}
                          AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.ref_type='payment' AND j.ref_id=p.id)`))

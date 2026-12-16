@@ -85,7 +85,7 @@ export function offsiteHealth() {
   const hours = lastOk ? (Date.now() - lastOk) / 36e5 : null;
   const limit = Math.max(1, Number(cfg.interval_hours || 24)) * 2 + 1;
   return {
-    configured, encrypted: !!cfg.encrypt_key, last: st.last || null, last_ok_at: st.last_ok_at || null,
+    configured, encrypted: !!cfg.encrypt_key, last: st.last || null, last_ok_at: st.last_ok_at || null, demo: process.env.DEMO_MODE === '1',
     healthy: configured && hours != null && hours <= limit,
     warning: !configured ? 'النسخ الاحتياطي موجود على نفس الجهاز فقط — إذا تعطل القرص تضيع البيانات والنسخ معاً'
       : hours == null ? 'لم تنجح أي نسخة خارجية بعد'

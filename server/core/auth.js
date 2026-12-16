@@ -27,6 +27,7 @@ export const PERMISSIONS = {
   'invoices.issue': 'إصدار الفاتورة وقبض المبلغ',
   'invoices.discount': 'منح خصومات',
   'invoices.void': 'إلغاء فاتورة صادرة',
+  'invoices.amend': 'إضافة بنود على فاتورة صادرة (نسيان صنف أو خدمة)',
   'invoices.view_all': 'عرض كل الفواتير',
   'customers.manage': 'إدارة العملاء والسيارات',
   'costs.view': 'رؤية التكاليف والأرباح',
@@ -64,31 +65,37 @@ export const ROLES = {
   accountant: {
     name: 'المحاسب',
     perms: ['dashboard.view', 'invoices.view_all', 'invoices.create', 'invoices.issue', 'customers.manage', 'costs.view', 'inventory.view',
-      'purchases.manage', 'finance.view', 'finance.manage', 'hr.view', 'payroll.manage', 'cameras.view', 'cameras.review',
+      'purchases.manage', 'finance.view', 'finance.manage', 'hr.view', 'payroll.manage', 'cameras.view', 'cameras.review', 'invoices.amend',
       'ai.use', 'reports.view', 'export.data', 'audit.view', 'einvoice.manage', 'accounting.manage', 'products.import'],
   },
   dept_manager: {
     name: 'مدير قسم',
     // only his own department(s): its performance, today's work, cars inside, its stock and its team — no company dashboard, customers, invoices, cameras or AI office
-    perms: ['dept.view', 'invoices.create', 'invoices.issue', 'costs.view', 'inventory.view', 'inventory.manage', 'purchases.manage', 'hr.view', 'hr.manage', 'products.import'],
+    perms: ['dept.view', 'invoices.create', 'invoices.issue', 'invoices.amend', 'costs.view', 'inventory.view', 'inventory.manage', 'purchases.manage', 'hr.view', 'hr.manage', 'products.import'],
   },
   // a branch manager runs a whole branch (the branch restriction comes from users.branches)
   branch_manager: {
     name: 'مدير فرع',
     perms: ['dashboard.view', 'visits.manage', 'invoices.create', 'invoices.issue', 'invoices.discount', 'invoices.view_all', 'customers.manage',
-      'costs.view', 'inventory.view', 'inventory.manage', 'purchases.manage', 'hr.view', 'hr.manage', 'cameras.view', 'ai.use', 'reports.view', 'products.import'],
+      'costs.view', 'inventory.view', 'inventory.manage', 'purchases.manage', 'hr.view', 'hr.manage', 'cameras.view', 'ai.use', 'reports.view', 'products.import',
+      'invoices.amend', 'cameras.review', 'export.data', 'finance.view'],
   },
   cashier: {
     name: 'كاشير / استقبال',
-    perms: ['visits.manage', 'invoices.create', 'invoices.issue', 'invoices.view_all', 'customers.manage', 'inventory.view'],
+    perms: ['visits.manage', 'invoices.create', 'invoices.issue', 'invoices.view_all', 'invoices.amend', 'customers.manage', 'inventory.view', 'cameras.view'],
   },
-  worker: { name: 'عامل / فني', perms: ['visits.manage', 'invoices.create', 'inventory.view'] },
+  worker: { name: 'عامل / فني', perms: ['visits.manage', 'invoices.create', 'inventory.view', 'customers.manage'] },
 };
 
 /** a 'dept_manager' with no department set is really a branch manager (older accounts) */
 const effectiveRole = (user) => (user.role === 'dept_manager' && !userDepts(user).length ? 'branch_manager' : user.role);
+// owner-level powers are never granted one by one
+export const NOT_GRANTABLE = ['users.manage', 'settings.manage', 'backup.manage', 'apikeys.manage', 'branches.manage'];
+/** role permissions + the extra ones the owner/manager granted to this user */
 export function userPerms(user) {
-  return new Set(ROLES[effectiveRole(user)]?.perms || []);
+  const set = new Set(ROLES[effectiveRole(user)]?.perms || []);
+  for (const p of parseJSON(user.extra_perms, [])) if (PERMISSIONS[p] && !NOT_GRANTABLE.includes(p)) set.add(p);
+  return set;
 }
 export function can(user, perm) {
   return !!user && userPerms(user).has(perm);
@@ -233,7 +240,7 @@ export function publicUser(u) {
 }
 
 export function listUsers() {
-  return all('SELECT id, username, name, phone, role, depts, branches, employee_id, active, totp_enabled, last_login_at, created_at FROM users ORDER BY id').map((u) => ({
-    ...u, depts: parseJSON(u.depts, []), branches: parseJSON(u.branches, []), roleName: ROLES[effectiveRole(u)]?.name,
+  return all('SELECT id, username, name, phone, role, depts, branches, extra_perms, employee_id, active, totp_enabled, last_login_at, created_at FROM users ORDER BY id').map((u) => ({
+    ...u, depts: parseJSON(u.depts, []), branches: parseJSON(u.branches, []), extra_perms: parseJSON(u.extra_perms, []), roleName: ROLES[effectiveRole(u)]?.name,
   }));
 }

@@ -50,6 +50,11 @@ export default async function (el, [id], { setTitle, setSub }) {
           <div class="dept-pick">${state.meta.departments.filter((d) => canDept(d.code)).map((d) => html`<button data-add="${d.code}" style="--dc:${d.color}"><span class="ic-box">${icon(DEPT_ICON[d.code] || 'box', 'lg')}</span>${d.name}</button>`)}</div>
         </div>` : ''}
 
+        ${inv.status === 'issued' && can('invoices.amend') && inv.einv_status !== 'submitted' ? html`<div class="card pad">
+          <div class="row mb wrap"><h3 style="margin:0;font-size:15px" class="grow">${icon('plus', 'sm')} نسيت إشي؟ أضف على الفاتورة</h3><span class="xs muted">تُضاف البنود بنفس رقم الفاتورة، يُخصم المخزون، ويظهر الفرق للقبض — مع سبب يُسجل في سجل التدقيق</span></div>
+          <div class="dept-pick">${state.meta.departments.filter((d) => canDept(d.code)).map((d) => html`<button data-amend="${d.code}" style="--dc:${d.color}"><span class="ic-box">${icon(DEPT_ICON[d.code] || 'box', 'lg')}</span>${d.name}</button>`)}</div>
+        </div>` : ''}
+
         <div class="card">
           <div class="card-h"><h3>الخدمات والمنتجات</h3><span class="grow"></span><span class="badge">${inv.lines.length} بند</span></div>
           ${(inv.stays || []).filter((st) => !groups.some((g) => g.dept === st.dept)).map((st) => html`<div class="card-b small" style="padding-bottom:0">${icon('clock', 'sm')} ${st.inside ? html`السيارة <b>داخل ${dept(st.dept).name}</b> منذ <b>${Math.round(st.minutes)} دقيقة</b> (دخلت ${ftime(st.entered_at)})` : html`بقيت في ${dept(st.dept).name} <b>${Math.round(st.minutes)} دقيقة</b> (${ftime(st.entered_at)} ← ${ftime(st.exited_at)})${st.exit_source === 'gate' ? ' — تقديري' : ''}`} <span class="muted">— لم تُضف خدمة ${dept(st.dept).name} لأمر العمل بعد</span></div>`)}
@@ -124,6 +129,7 @@ export default async function (el, [id], { setTitle, setSub }) {
             ${inv.status === 'issued' && inv.customer_phone ? html`<button class="btn block" data-act="receipt">${icon('chat', 'sm')} أرسل رابط الفاتورة للعميل</button>` : ''}
             ${inv.status === 'issued' && can('invoices.void') && inv.lines.some((l) => l.item_id && l.qty - (l.returned || 0) > 0) && inv.balance < 0.001 ? html`<button class="btn block" data-act="return">${icon('box', 'sm')} إرجاع قطعة / منتج</button>` : ''}
             ${inv.returns?.length ? html`<div class="alert alert-warn"><span class="ic-box">${icon('box', 'sm')}</span><div class="small"><b>مرتجعات:</b> ${inv.returns.map((r) => html`<div>${r.qty} × ${r.description} — ${money(r.amount, 3)} د.أ (${PAY[r.method] || r.method}) · ${r.user_name || ''} ${fdt(r.created_at)}<br><span class="xs muted">${r.reason}</span></div>`)}</div></div>` : ''}
+            ${inv.amendments?.length ? html`<div class="alert alert-info"><span class="ic-box">${icon('plus', 'sm')}</span><div class="small"><b>تعديلات على الفاتورة:</b> ${inv.amendments.map((a) => html`<div>${a.lines.map((l) => `${l.qty} × ${l.description}`).join('، ')} — من ${money(a.total_before, 3)} إلى ${money(a.total_after, 3)} د.أ · ${a.user_name || ''} ${fdt(a.created_at)}<br><span class="xs muted">${a.reason}</span></div>`)}</div></div>` : ''}
             ${inv.status === 'issued' && can('invoices.void') && !inv.returns?.length ? html`<button class="btn danger block" data-act="void">${icon('x', 'sm')} إلغاء الفاتورة</button>` : ''}
             ${draft && can('invoices.create') ? html`<button class="btn ghost block small" data-act="cancel">${icon('trash', 'sm')} إلغاء أمر العمل</button>` : ''}
             ${inv.status !== 'draft' && inv.visit_id && !inv.exited_at && can('visits.manage') ? html`<button class="btn block" data-act="exit">${icon('logout', 'sm')} تسجيل خروج السيارة</button>` : ''}
@@ -159,6 +165,13 @@ export default async function (el, [id], { setTitle, setSub }) {
 
   // ---------- actions ----------
   on(el, 'click', '[data-add]', (e, b) => addModal(b.dataset.add));
+  let amendReason = null;
+  on(el, 'click', '[data-amend]', async (e, b) => {
+    const r = await confirmBox(`إضافة بنود على الفاتورة ${inv.number} بعد إصدارها. ليش؟`, { title: 'تعديل فاتورة صادرة', ok: 'متابعة', reason: true, placeholder: 'مثلاً: نسينا نضيف فلتر الزيت' });
+    if (!r) return;
+    amendReason = r;
+    addModal(b.dataset.amend);
+  });
   async function addByBarcode(code) {
     try {
       const it = await api('/barcode/' + encodeURIComponent(code));
@@ -365,7 +378,13 @@ export default async function (el, [id], { setTitle, setSub }) {
       $$('[data-weigh].on', m.el).forEach((b) => Number(b.dataset.q) > 0 && entries.push({ kind: 'item', item_id: Number(b.dataset.weigh), qty: Number(b.dataset.q), worker_id }));
       if (!entries.length) return toast('لم يتم اختيار أي خدمة أو منتج', 'err');
       btn.disabled = true;
-      try { const r = await api(`/invoices/${id}/lines`, { method: 'POST', body: { dept: code, entries } }); inv = r.invoice; m.close(); render(); toast('تمت الإضافة'); }
+      try {
+        if (inv.status === 'issued') {
+          const r = await api(`/invoices/${id}/amend`, { method: 'POST', body: { dept: code, entries, reason: amendReason } });
+          inv = r.invoice; m.close(); render();
+          toast(r.due > 0.0005 ? `تمت الإضافة — متبقي ${money(r.due, 3)} د.أ للقبض` : 'تمت الإضافة على الفاتورة');
+        } else { const r = await api(`/invoices/${id}/lines`, { method: 'POST', body: { dept: code, entries } }); inv = r.invoice; m.close(); render(); toast('تمت الإضافة'); }
+      }
       catch (err) { errToast(err); btn.disabled = false; }
     });
   }
