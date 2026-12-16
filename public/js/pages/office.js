@@ -15,6 +15,14 @@ const SUGGEST = {
   zaid: ['في سيارات دخلت بدون فاتورة؟', 'في خصومات أو إلغاءات غير طبيعية؟', 'شو لازم أراجع اليوم؟'],
 };
 
+const TOOL_AR = { calculate: 'حساب دقيق', get_day_kpis: 'مؤشرات اليوم', profit_and_loss: 'الأرباح والخسائر', dept_revenue: 'مبيعات الأقسام', service_profitability: 'ربحية الخدمات', daily_series: 'الاتجاه اليومي', week_over_week: 'مقارنة الأسابيع', traffic_forecast: 'توقع الحركة', worker_stats: 'إنتاجية العمال', stock_forecast: 'توقع المخزون', expected_cash: 'النقد المتوقع', camera_reconciliation: 'مطابقة الكاميرات', anomalies: 'العمليات غير الطبيعية', discount_by_user: 'الخصومات', customer_insights: 'تحليل العملاء', get_liquidity: 'السيولة', agent_report: 'تقرير زميل', propose_decision: 'تسجيل قرار للاعتماد', branch_comparison: 'مقارنة الفروع', query_database: 'بحث في السجلات', consult_agent: 'استشارة زميل' };
+const stepsLine = (steps, agents) => {
+  if (!steps?.length) return '';
+  const names = [];
+  for (const s of steps) { const who = s.tool === 'consult_agent' ? null : s.agent; const label = TOOL_AR[s.tool] || s.tool; const txt = who && agents && s.agent !== steps[0].agent ? `${agents.find((a) => a.id === who)?.name || ''}: ${label}` : label; if (!names.includes(txt)) names.push(txt); }
+  return html`<div class="xs muted" style="margin-top:6px;border-top:1px dashed var(--line);padding-top:6px">${icon('search', 'sm')} اعتمد على: ${names.join(' · ')}</div>`;
+};
+
 const LV = { alert: 'var(--bad)', warn: 'var(--warn)', info: 'var(--info)', good: 'var(--good)' };
 
 export default async function (el, _, { setSub }) {
@@ -57,14 +65,7 @@ export default async function (el, _, { setSub }) {
         </div>
       </div>
       <div class="col" style="gap:16px">
-        <div class="card"><div class="card-h"><h3>القرارات المقترحة</h3><span class="grow"></span><span class="badge">${decisions.filter((d) => d.status === 'proposed').length} بانتظارك</span></div>
-          <div class="card-b col" style="gap:10px">${decisions.length ? decisions.map((d) => html`<div class="alert ${d.status === 'proposed' ? 'alert-info' : d.status === 'approved' ? 'alert-good' : ''}" style="flex-direction:column;gap:6px">
-            <div class="row" style="width:100%"><b class="grow small">${d.title}</b><span class="badge">${agents.find((x) => x.id === d.agent)?.name || ''}</span></div>
-            <div class="xs muted">${d.detail}</div>
-            ${d.payload?.owner ? html`<div class="xs">المسؤول: <b>${d.payload.owner}</b> · الموعد: <b class="num">${d.payload.due}</b>${d.payload.result ? html` · النتيجة: ${d.payload.result.purchase_id ? html`<a href="#/inventory?tab=purchases">طلب شراء #${d.payload.result.purchase_id} (مسودة للمراجعة)</a>` : d.payload.result.note || { approve: 'معتمد', reject: 'مرفوض', done: 'منجز' }[d.payload.result.action]}` : ''}</div>` : ''}
-            ${d.status === 'proposed' && can('ai.decide') ? html`<div class="row"><button class="btn xs good" data-dec="approve" data-id="${d.id}">${icon('check', 'sm')} اعتماد</button><button class="btn xs ghost" data-dec="reject" data-id="${d.id}">رفض</button></div>`
-              : html`<span class="badge ${d.status === 'approved' ? 'good' : d.status === 'rejected' ? '' : 'info'}">${{ approved: 'معتمد', rejected: 'مرفوض', done: 'منجز', proposed: 'مقترح' }[d.status]}</span>`}
-          </div>`) : empty('لا توجد قرارات اليوم')}</div></div>
+        ${decisionsCard()}
         <div class="card"><div class="card-h"><h3>محاكاة يوم العمل</h3></div><div class="card-b"><div class="timeline">${timeline.map((t, i) => html`<div class="tl-item" data-n="${i + 1}">
           <div class="row"><b class="num">${t.time}</b><span class="muted small">— ${t.title}</span></div><div class="small mt-s">${t.text || '—'}</div></div>`)}</div></div></div>
         <div class="card pad"><h3 style="margin:0 0 10px;font-size:15px">الهيكل التنظيمي</h3>
@@ -86,6 +87,14 @@ export default async function (el, _, { setSub }) {
       <div class="poster">${raw(d.svg)}</div>
       <div class="xs muted" style="white-space:pre-wrap">${d.caption || ''}</div>
       <div class="row"><a class="btn xs" href="/api/ai/design/${d.dept}?branch=${state.meta.branch?.id || ''}" download>${icon('download', 'sm')} تنزيل التصميم</a><button class="btn xs ghost" data-copy="${d.caption || ''}">${icon('file', 'sm')} نسخ النص</button></div></div>`)}</div>` : '');
+  const decisionsCard = () => { const { agents, decisions } = data; return html`<div class="card" data-decisions><div class="card-h"><h3>القرارات المقترحة</h3><span class="grow"></span><span class="badge">${decisions.filter((d) => d.status === 'proposed').length} بانتظارك</span></div>
+          <div class="card-b col" style="gap:10px">${decisions.length ? decisions.map((d) => html`<div class="alert ${d.status === 'proposed' ? 'alert-info' : d.status === 'approved' ? 'alert-good' : ''}" style="flex-direction:column;gap:6px">
+            <div class="row" style="width:100%"><b class="grow small">${d.title}</b><span class="badge">${agents.find((x) => x.id === d.agent)?.name || ''}</span></div>
+            <div class="xs muted">${d.detail}</div>
+            ${d.payload?.owner ? html`<div class="xs">المسؤول: <b>${d.payload.owner}</b> · الموعد: <b class="num">${d.payload.due}</b>${d.payload.result ? html` · النتيجة: ${d.payload.result.purchase_id ? html`<a href="#/inventory?tab=purchases">طلب شراء #${d.payload.result.purchase_id} (مسودة للمراجعة)</a>` : d.payload.result.note || { approve: 'معتمد', reject: 'مرفوض', done: 'منجز' }[d.payload.result.action]}` : ''}</div>` : ''}
+            ${d.status === 'proposed' && can('ai.decide') ? html`<div class="row"><button class="btn xs good" data-dec="approve" data-id="${d.id}">${icon('check', 'sm')} اعتماد</button><button class="btn xs ghost" data-dec="reject" data-id="${d.id}">رفض</button></div>`
+              : html`<span class="badge ${d.status === 'approved' ? 'good' : d.status === 'rejected' ? '' : 'info'}">${{ approved: 'معتمد', rejected: 'مرفوض', done: 'منجز', proposed: 'مقترح' }[d.status]}</span>`}
+          </div>`) : empty('لا توجد قرارات اليوم')}</div></div>`; };
   const insightBox = (a) => {
     const ins = data.insights?.[a.id];
     if (!data.llm && !ins) return '';
@@ -102,7 +111,7 @@ export default async function (el, _, { setSub }) {
       if (sel === id) { const b = $('#insight', el); if (b) b.innerHTML = String(fmt(r.content)); }
     } catch (e) { const b = $('#insight', el); if (b && sel === id) b.innerHTML = String(html`<span class="muted">${e.message}</span>`); }
   }
-  const chatBox = (a) => html`<div class="hr"></div><b class="small">اسأل ${a.name} (${a.title})</b>
+  const chatBox = (a) => html`<div class="hr"></div><b class="small">اسأل ${a.name} (${a.title})</b>${data.llm ? html`<div class="xs muted">يرجع لكل سجلات النظام بنفسه، يحسب بدقة، يستشير زملاءه، ويسجّل القرارات لاعتمادك — اسأله أصعب الأسئلة.</div>` : ''}
     <div class="chat mt-s" id="chat"></div>
     ${data.llm ? html`<form class="row mt-s" id="askf"><input class="input" id="askq" placeholder="اكتب سؤالك لـ${a.name}…" autocomplete="off"><button class="btn primary">${icon('send', 'sm')}</button></form>
       <div class="row wrap mt-s" style="gap:6px">${(SUGGEST[a.id] || SUGGEST.issa).map((s) => html`<button class="btn xs" data-suggest="${s}">${s}</button>`)}</div>`
@@ -119,11 +128,13 @@ export default async function (el, _, { setSub }) {
   async function ask(q) {
     const box = $('#chat', el);
     const who = data.agents.find((x) => x.id === sel);
-    box.insertAdjacentHTML('beforeend', String(html`<div class="msg user">${q}</div><div class="msg assistant" id="typing"><span class="spin" style="width:16px;height:16px;display:inline-block;border-width:2px"></span> ${who.name} يحلل البيانات…</div>`));
+    box.insertAdjacentHTML('beforeend', String(html`<div class="msg user">${q}</div><div class="msg assistant" id="typing"><span class="spin" style="width:16px;height:16px;display:inline-block;border-width:2px"></span> ${who.name} يجمع الأرقام من النظام ويحللها…</div>`));
     box.scrollTop = box.scrollHeight;
     try {
       const r = await api('/ai/ask', { method: 'POST', body: { question: q, agent: who.id } });
-      const t = $('#typing', el); if (t) t.outerHTML = String(html`<div class="msg assistant">${fmt(r.answer)}</div>`);
+      const consulted = [...new Set(r.steps.filter((s) => s.agent !== who.id).map((s) => data.agents.find((a) => a.id === s.agent)?.name).filter(Boolean))];
+      const t = $('#typing', el); if (t) t.outerHTML = String(html`<div class="msg assistant">${fmt(r.answer)}${consulted.length ? html`<div class="xs muted" style="margin-top:6px">${icon('users', 'sm')} استشار: ${consulted.join('، ')}</div>` : ''}${stepsLine(r.steps, data.agents)}${r.proposals?.length ? html`<div class="xs" style="margin-top:6px"><b class="c-gold">${icon('check', 'sm')} سجّل ${r.proposals.length === 1 ? 'قراراً' : r.proposals.length + ' قرارات'} في "القرارات المقترحة" بانتظار اعتمادك</b></div>` : ''}</div>`);
+      if (r.proposals?.length) { toast('تم تسجيل القرارات في "القرارات المقترحة" بانتظار اعتمادك'); const fresh = await api('/ai/office?date=' + date); data.decisions = fresh.decisions; const box = el.querySelector('[data-decisions]'); if (box) box.outerHTML = String(decisionsCard()); }
     } catch (e) { $('#typing', el)?.remove(); errToast(e); }
     box.scrollTop = box.scrollHeight;
   }

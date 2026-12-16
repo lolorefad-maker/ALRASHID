@@ -6,6 +6,7 @@ import { getSetting } from '../core/db.js';
 // local secrets (.env is git-ignored); on Render the key is an environment variable
 try { process.loadEnvFile?.(new URL('../../.env', import.meta.url)); } catch {}
 
+export { fail };
 export const BRAND = 'الراشد AI';
 const ENV_KEYS = ['ALRASHED_AI_KEY', 'GOOGLE_AI_KEY', 'GEMINI_API_KEY', 'ANTHROPIC_API_KEY'];
 export const envKeySet = () => ENV_KEYS.some((k) => process.env[k]);
@@ -14,6 +15,11 @@ export const envKeySet = () => ENV_KEYS.some((k) => process.env[k]);
 const TIERS = {
   google: { fast: ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.5-flash'], smart: ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'], pro: ['gemini-pro-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'] },
   anthropic: { fast: ['claude-haiku-5-5'], smart: ['claude-sonnet-5-5'], pro: ['claude-opus-5-5'] },
+};
+// tool-using agents: models that are strong at function calling first, several distinct fallbacks (busy models are common on free keys)
+const AGENT_TIERS = {
+  google: { fast: ['gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash'], smart: ['gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'], pro: ['gemini-pro-latest', 'gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite'] },
+  anthropic: { fast: ['claude-sonnet-5-5', 'claude-haiku-5-5'], smart: ['claude-sonnet-5-5', 'claude-opus-5-5'], pro: ['claude-opus-5-5', 'claude-sonnet-5-5'] },
 };
 
 function engine() {
@@ -24,7 +30,7 @@ function engine() {
   const provider = cfg.provider && cfg.provider !== 'auto' ? cfg.provider : key.startsWith('sk-ant') ? 'anthropic' : 'google';
   const tier = TIERS[provider][cfg.tier] ? cfg.tier : 'fast';
   const models = cfg.model && !/^claude-opus-5-5$/.test(cfg.model) && cfg.model.startsWith(provider === 'google' ? 'gemini' : 'claude') ? [cfg.model, ...TIERS[provider][tier]] : TIERS[provider][tier];
-  return { key, provider, models: [...new Set(models)] };
+  return { key, provider, models: [...new Set(models)], agentModels: AGENT_TIERS[provider][tier] };
 }
 export const llmAvailable = () => !!engine();
 
@@ -112,6 +118,84 @@ export async function complete({ system, messages, maxTokens = 2048, image = nul
   if (last?.http === 429) throw fail(`${BRAND} وصل حد الاستخدام المسموح حالياً — حاول بعد دقيقة`, 429);
   if (last?.name === 'TimeoutError' || last?.http >= 500) throw fail(`${BRAND} مشغول حالياً — حاول بعد قليل`, 429);
   throw fail(`تعذر الحصول على رد من ${BRAND} — حاول مرة أخرى`);
+}
+
+// ---------- tool-using agent step (function calling) ----------
+// neutral turn format: {role:'user', text} | {role:'assistant', text, calls:[{id,name,args}], raw, model} | {role:'tool', results:[{id,name,result}]}
+// a turn produced by another model keeps its calls but not its thought signatures (they are model-specific)
+const SKIP_SIG = 'skip_thought_signature_validator';
+const toGoogle = (turns, model) => turns.map((t) => {
+  if (t.role === 'user') return { role: 'user', parts: [{ text: t.text }] };
+  if (t.role === 'assistant' && t.raw?.google && t.model !== model) return { role: 'model', parts: t.raw.google.filter((p) => !p.thought).map(({ thoughtSignature, ...p }) => (p.functionCall ? { ...p, thoughtSignature: SKIP_SIG } : p)) };
+  if (t.role === 'assistant') return { role: 'model', parts: t.raw?.google || [...(t.text ? [{ text: t.text }] : []), ...(t.calls || []).map((c) => ({ functionCall: { name: c.name, args: c.args } }))] };
+  return { role: 'user', parts: [...t.results.map((r) => ({ functionResponse: { ...(r.gid ? { id: r.gid } : {}), name: r.name, response: { result: r.result } } })), ...(t.note ? [{ text: t.note }] : [])] };
+});
+const toAnthropic = (turns) => turns.map((t) => {
+  if (t.role === 'user') return { role: 'user', content: t.text };
+  if (t.role === 'assistant') return { role: 'assistant', content: [...(t.text ? [{ type: 'text', text: t.text }] : []), ...(t.calls || []).map((c) => ({ type: 'tool_use', id: c.id, name: c.name, input: c.args || {} }))] };
+  return { role: 'user', content: [...t.results.map((r) => ({ type: 'tool_result', tool_use_id: r.id, content: JSON.stringify(r.result) })), ...(t.note ? [{ type: 'text', text: t.note }] : [])] };
+});
+
+async function stepGoogle(e, model, { system, turns, tools, maxTokens }) {
+  const body = { contents: toGoogle(turns, model), generationConfig: { maxOutputTokens: maxTokens, temperature: 0.2, thinkingConfig: { thinkingLevel: 'low' } } };
+  if (system) body.systemInstruction = { parts: [{ text: system }] };
+  if (tools?.length) body.tools = [{ functionDeclarations: tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })) }];
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST', headers: { 'x-goog-api-key': e.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(40000),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(j.error?.message || 'HTTP ' + res.status), { http: res.status });
+  const c = j.candidates?.[0];
+  if (!c || c.finishReason === 'SAFETY' || c.finishReason === 'PROHIBITED_CONTENT') return { refused: true };
+  const parts = c.content?.parts || [];
+  const calls = parts.filter((p) => p.functionCall).map((p, i) => ({ id: p.functionCall.id || `g${Date.now()}_${i}`, gid: p.functionCall.id, name: p.functionCall.name, args: p.functionCall.args || {} }));
+  const text = parts.filter((p) => !p.thought && p.text).map((p) => p.text).join('').trim();
+  if (!calls.length && !text) throw Object.assign(new Error('empty'), { http: 0 });
+  return { text, calls, raw: { google: parts } };
+}
+
+async function stepAnthropic(e, model, { system, turns, tools, maxTokens }) {
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST', headers: { 'x-api-key': e.key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, signal: AbortSignal.timeout(90000),
+    body: JSON.stringify({ model, max_tokens: maxTokens, ...(system ? { system } : {}), ...(tools?.length ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })) } : {}), messages: toAnthropic(turns) }),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(j.error?.message || 'HTTP ' + res.status), { http: res.status });
+  if (j.stop_reason === 'refusal') return { refused: true };
+  const blocks = j.content || [];
+  return { text: blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(), calls: blocks.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, args: b.input || {} })) };
+}
+
+/** one model turn that may request tool calls. Sticks to the model that started the conversation (thought signatures), falls back if it is busy. */
+export async function step({ system, turns, tools, maxTokens = 4096, prefer = null }) {
+  const e = engine();
+  if (!e) throw fail(`${BRAND} غير مفعّل بعد — أضف مفتاح التفعيل من الإعدادات ← الذكاء الاصطناعي.`, 400);
+  const pool = e.agentModels || e.models;
+  const models = prefer ? [prefer, ...pool.filter((m) => m !== prefer)] : pool;
+  let last;
+  // rotate through distinct models; a busy one is skipped immediately, then one more round after a short pause
+  for (let round = 0; round < 3; round++) {
+    if (round) await new Promise((r) => setTimeout(r, 2500 * round));
+    for (const model of models) {
+      try {
+        const r = await (e.provider === 'anthropic' ? stepAnthropic : stepGoogle)(e, model, { system, turns, tools, maxTokens });
+        if (r.refused) return { text: 'عذراً، لا أستطيع الإجابة على هذا الطلب.', calls: [], model };
+        return { ...r, text: r.text ? scrub(r.text) : '', model };
+      } catch (err) {
+        last = err;
+        if (err.http === 401 || err.http === 403) throw mapErr(err);
+      }
+    }
+  }
+  console.warn('[ai-agent]', e.provider, last?.http || '', String(last?.message || '').slice(0, 200));
+  throw mapErr(last);
+}
+
+function mapErr(last) {
+  if (last?.http === 401 || last?.http === 403 || /API key/i.test(last?.message || '')) return fail(`مفتاح تفعيل ${BRAND} غير صالح`, 400);
+  if (last?.http === 429) return fail(`${BRAND} وصل حد الاستخدام المسموح حالياً — حاول بعد دقيقة`, 429);
+  if (last?.name === 'TimeoutError' || last?.http >= 500) return fail(`${BRAND} مشغول حالياً — حاول بعد قليل`, 429);
+  return fail(`تعذر الحصول على رد من ${BRAND} — حاول مرة أخرى`);
 }
 
 const compact = (o, max = 14000) => {

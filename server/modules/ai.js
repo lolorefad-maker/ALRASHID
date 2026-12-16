@@ -4,6 +4,7 @@ import { bad, notFound, str, send } from '../core/http.js';
 import { perm, audit, ownRow } from '../core/auth.js';
 import { runDailyCycle, snapshotForLLM, AGENTS, posterSVG, brandOf } from '../lib/agents.js';
 import { askAgent, agentInsight, llmAvailable, BRAND } from '../lib/llm.js';
+import { runAgent } from '../lib/agentic.js';
 
 function persistDecisions(date, decisions, branch) {
   for (const d of decisions) {
@@ -49,7 +50,7 @@ export default (r) => {
           bySupplier.get(k).push(l);
         }
         for (const [sid, lines] of bySupplier) {
-          const id = insert('purchases', { branch_id: d.branch_id, supplier_id: sid || null, source: 'ai', note: `مقترح من أحمد (المشتريات) — قرار #${d.id}`, created_by: ctx.user.id });
+          const id = insert('purchases', { branch_id: d.branch_id, supplier_id: sid || null, source: 'ai', note: `مقترح من ${AGENTS.find((x) => x.id === d.agent)?.name || 'أحمد'} (الراشد AI) — قرار #${d.id}`, created_by: ctx.user.id });
           let total = 0;
           for (const l of lines) {
             const it = one('SELECT cost FROM items WHERE id = ? AND branch_id = ?', [l.item_id, d.branch_id]);
@@ -78,12 +79,11 @@ export default (r) => {
     const agent = agentOf(ctx.body.agent);
     if (!agent) throw bad('موظف غير معروف');
     const history = all('SELECT role, content FROM ai_chats WHERE user_id = ? AND agent = ? ORDER BY id DESC LIMIT 8', [ctx.user.id, agent.id]).reverse();
-    const snap = snapshotForLLM(undefined, ctx.branch);
-    const focus = agent.id === 'issa' ? snap : { ...snap, myReport: runDailyCycle(today(), ctx.branch).reports[agent.id] };
-    const answer = await askAgent(agent, q, focus, history, brandOf(ctx.branch).name);
+    // tool-using agent: pulls exact numbers, calculates, consults colleagues, files proposals for approval
+    const r = await runAgent({ ctx, agentId: agent.id, question: q, history });
     insert('ai_chats', { user_id: ctx.user.id, agent: agent.id, role: 'user', content: q });
-    insert('ai_chats', { user_id: ctx.user.id, agent: agent.id, role: 'assistant', content: answer });
-    return { answer, agent: agent.id };
+    insert('ai_chats', { user_id: ctx.user.id, agent: agent.id, role: 'assistant', content: r.answer });
+    return { answer: r.answer, agent: agent.id, steps: r.steps.map((s) => ({ agent: s.agent, tool: s.tool, error: !!s.error })), proposals: r.proposals };
   });
 
   r.get('/api/ai/chat', perm('ai.use'), (ctx) => all('SELECT role, content, created_at FROM ai_chats WHERE user_id = ? AND agent = ? ORDER BY id DESC LIMIT 30', [ctx.user.id, agentOf(ctx.query.agent)?.id || 'issa']).reverse());
