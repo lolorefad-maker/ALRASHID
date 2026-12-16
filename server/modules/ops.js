@@ -18,7 +18,7 @@ const revenueByDept = (branch, from, to) => Object.fromEntries(all(
   `SELECT l.dept, SUM(l.line_total) v, COUNT(DISTINCT i.id) n FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
    WHERE i.branch_id = ? AND i.status = 'issued' AND date(i.issued_at) BETWEEN ? AND ? GROUP BY l.dept`, [branch, from, to]).map((r) => [r.dept, r]));
 const daysIn = (d) => { const x = new Date(d.slice(0, 7) + '-01T12:00:00'); return new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate(); };
-const targetsCfg = (branch) => (getSetting('targets') || {})[branch] || {};
+const targetsCfg = (branch) => (getSetting('sales_targets') || {})[branch] || {};
 
 export function targetsReport(branch, date = today()) {
   const cfg = targetsCfg(branch);
@@ -59,11 +59,11 @@ export default (r) => {
   // ---- targets ----
   r.get('/api/ops/targets', perm('dashboard.view', 'reports.view', 'dept.view'), (ctx) => targetsReport(ctx.branch, ctx.query.date || today()));
   r.put('/api/ops/targets', perm('settings.manage'), (ctx) => {
-    const all_ = getSetting('targets') || {};
+    const all_ = getSetting('sales_targets') || {};
     const t = {};
     for (const d of depts()) { const v = num(ctx.body?.[d.code]); if (v > 0) t[d.code] = round3(v); }
     all_[ctx.branch] = t;
-    setSetting('targets', all_);
+    setSetting('sales_targets', all_);
     audit(ctx, 'update', 'settings', null, { summary: 'تعديل الأهداف اليومية للأقسام', after: t });
     return targetsReport(ctx.branch);
   });
