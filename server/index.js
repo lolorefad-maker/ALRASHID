@@ -87,6 +87,14 @@ const server = http.createServer(async (req, res) => {
     return fs.createReadStream(path.join(ROOT, 'node_modules', 'qrcode-generator', 'qrcode.js')).pipe(res);
   }
   if (!pathname.startsWith('/api/')) return serveStatic(req, res, pathname);
+  // the public website (another domain) books through /api/public/* — no cookies, so an open CORS policy is safe here
+  if (pathname.startsWith('/api/public/')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+  }
 
   const ctx = { req, res, url, query: Object.fromEntries(url.searchParams), ip: clientIp(req), params: {}, body: {} };
   try {

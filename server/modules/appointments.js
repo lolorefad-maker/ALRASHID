@@ -131,6 +131,27 @@ export default (r) => {
   });
 
   // ---- public (no login) ----
+  // everything the marketing website needs in one call: business, branches, departments, services with price ranges
+  r.get('/api/public/site', () => {
+    const biz = getSetting('business') || {};
+    const hours = getSetting('hours') || { open: '08:00', close: '22:00' };
+    const c = cfg();
+    const branches = all('SELECT id, code, name, phone, address, depts FROM branches WHERE active = 1 ORDER BY id');
+    const depts = all('SELECT code, name, color FROM departments WHERE active = 1 ORDER BY sort');
+    return {
+      business: { name: biz.name, name_en: biz.name_en, city: biz.city, phone: biz.phone || null },
+      hours, closed_days: c.closed_days || [], booking: !!(c.enabled && c.online), days_ahead: num(c.days_ahead, 14),
+      departments: depts, loyalty: (() => { const l = getSetting('loyalty') || {}; return l.enabled ? { per_jod: l.earn_per_jod, point_value: l.point_value, min_redeem: l.min_redeem || 100 } : null; })(),
+      prices_include_tax: !!(getSetting('tax') || {}).prices_include_tax,
+      branches: branches.map((b) => {
+        const allowed = JSON.parse(b.depts || '[]');
+        const svcs = all(`SELECT dept, name, MIN(price) min_price, MAX(price) max_price, MIN(est_minutes) minutes, MIN(id) id FROM services
+                          WHERE branch_id = ? AND active = 1 GROUP BY dept, name ORDER BY dept, MIN(price)`, [b.id]).filter((s) => allowed.includes(s.dept));
+        const plans = all('SELECT name, price, days, washes, dept FROM sub_plans WHERE branch_id = ? AND active = 1 ORDER BY price', [b.id]);
+        return { code: b.code, name: b.name, phone: b.phone, address: b.address, depts: allowed, services: svcs, plans };
+      }),
+    };
+  });
   r.get('/api/public/booking/:branch', (ctx) => {
     const b = publicBranch(ctx.params.branch);
     const depts = JSON.parse(b.depts || '[]').filter((d) => num(cfg().capacity?.[d], 1) > 0);
