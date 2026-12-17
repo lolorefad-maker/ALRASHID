@@ -101,7 +101,9 @@ export function classify(vec, aspect) {
     const junk = p[10];
     const s = GLYPHS.split('').map((ch, k) => ({ ch, s: 0.8 * (p[k] / Math.max(1e-6, 1 - junk)) + 0.2 * Math.max(0, tpl[k]) })).sort((a, b) => b.s - a.s);
     const conf = Math.max(0, Math.min(1, s[0].s * (1 - junk) * 0.85 + (s[0].s - s[1].s) * 0.5));
-    return { ch: s[0].ch, conf, junk, second: s[1].ch };
+    // the same reading if the glyph is known to be a digit (used when its place in the line proves it)
+    const asDigit = Math.max(0, Math.min(1, s[0].s * 0.85 + (s[0].s - s[1].s) * 0.5));
+    return { ch: s[0].ch, conf, junk, second: s[1].ch, asDigit };
   }
   const s = GLYPHS.split('').map((ch, k) => ({ ch, s: tpl[k] })).sort((a, b) => b.s - a.s);
   return { ch: s[0].ch, conf: Math.max(0, Math.min(1, s[0].s * 0.75 + (s[0].s - s[1].s) * 1.6)), junk: 0, second: s[1].ch };
@@ -265,13 +267,36 @@ function segmentLine(bin, W, H, { allowDash = true, refH = H, midY = H / 2, bar 
   chars.sort((a, b) => a.x0 - b.x0);
   const medH = chars.length ? chars.map((c) => c.h).sort((a, b) => a - b)[Math.floor(chars.length / 2)] : 0;
   const glyphs = chars.filter((c) => Math.abs(c.h - medH) < medH * 0.25);
-  const boxes = [];
+  const boxes = [], rejected = [];
   for (const gl of glyphs) {
     const vec = normalise(bin, W, { x0: gl.x0, y0: gl.y0, x1: gl.x1, y1: gl.y1 });
     const aspect = gl.w / gl.h;
     const c = classify(vec, aspect);
-    if (c.junk > 0.6) continue; // the network says: not a digit (smudge, screw, strip letter)
+    if (c.junk > 0.6) { rejected.push({ ...gl, c, vec, aspect }); continue; } // the network says: not a digit (smudge, screw, strip letter)
     boxes.push({ ...gl, ch: c.ch, conf: c.conf, junk: c.junk, second: c.second, vec, aspect });
+  }
+  // A glyph the network called "not a digit" can still be one: a plain "0" looks like the O of JORDAN and a plain "1"
+  // (no flag, no foot) like the strip's separator bar. When it sits INSIDE the number — between two digits, same height,
+  // on the same (possibly tilted) text line — it can only be a digit. Smudges are not rescued: they break the height/line test.
+  if (rejected.length && boxes.length >= 3) {
+    const cx = (b) => (b.x0 + b.x1) / 2, cyOf = (b) => (b.y0 + b.y1) / 2;
+    const xs = boxes.map(cx), ys = boxes.map(cyOf), n = xs.length, mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+    let sxy = 0, sxx = 0; for (let i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; }
+    const slope = sxx ? sxy / sxx : 0, lineY = (x) => my + slope * (x - mx);
+    const hs = boxes.map((b) => b.h).sort((a, b) => a - b), hMed = hs[Math.floor(hs.length / 2)];
+    for (const r of rejected) {
+      const x = cx(r);
+      const inside = boxes.some((b) => cx(b) < x) && boxes.some((b) => cx(b) > x);
+      const sameH = Math.abs(r.h - hMed) <= hMed * 0.12, onLine = Math.abs(cyOf(r) - lineY(x)) <= hMed * 0.15;
+      if (!inside || !sameH || !onLine) continue;
+      const bar = r.aspect < 0.24; // a solid upright bar of full digit height inside the number = "1"
+      let fill = 0; for (let y = r.y0; y <= r.y1; y++) for (let x2 = r.x0; x2 <= r.x1; x2++) fill += bin[y * W + x2];
+      if (bar && fill / (r.w * r.h) < 0.6) continue;
+      const ch = bar ? '1' : r.c.ch, conf = bar ? 0.8 : Math.min(0.85, r.c.asDigit ?? 0);
+      if (!bar && conf < 0.6) continue;
+      boxes.push({ ...r, ch, conf, junk: r.c.junk, second: r.c.second, rescued: true });
+    }
+    boxes.sort((a, b) => a.x0 - b.x0);
   }
   return { boxes, dash, sep };
 }
@@ -374,6 +399,8 @@ export function readPlateFromCanvas(srcCanvas, box, debug = {}) {
   // very short plates (1-digit code + 4 digits) look exactly like a plate that lost digits → always verify (or confirm over frames)
   if (boxes.length <= 5) reasons.push('short-plate-verify');
   if (minChar < 0.55) reasons.push('low-char-confidence');
+  // a digit the network first called 'not a digit' is never trusted from one frame: the plate needs several agreeing frames
+  if (boxes.some((b) => b.rescued)) reasons.push('rescued-digit');
   if (valid && reasons.length) valid = false;
   debug.boxes = boxes; debug.dash = dash; debug.reasons = reasons;
   return {

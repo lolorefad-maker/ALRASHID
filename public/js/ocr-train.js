@@ -5,9 +5,9 @@
 // One font is kept out of training entirely and used only to test how the model generalises to an unseen typeface.
 import { GW, GH, normalise, otsu, toGray, components, features, mlpForward, CLASSES } from './cv.js';
 
-export const TRAIN_FONTS = ['Arial', 'Bahnschrift', 'Tahoma', 'Verdana', 'Segoe UI', 'Calibri', 'Trebuchet MS', 'Arial Narrow', 'Microsoft Sans Serif', 'Helvetica'];
+export const TRAIN_FONTS = ['Arial', 'Bahnschrift', 'Bahnschrift SemiCondensed', 'Bahnschrift Condensed', 'Tahoma', 'Verdana', 'Segoe UI', 'Segoe UI Semibold', 'Calibri', 'Trebuchet MS', 'Arial Narrow', 'Microsoft Sans Serif', 'Helvetica', 'Consolas', 'Lucida Console', 'Gill Sans MT', 'Century Gothic'];
 export const HOLDOUT_FONT = 'Franklin Gothic Medium';
-const JUNK_TEXT = ['J', 'O', 'R', 'D', 'A', 'N', 'ا', 'ل', 'أ', 'ر', 'د', 'ن', '|', '•', '/', '(', ')'];
+const JUNK_TEXT = ['J', 'R', 'A', 'N', 'ا', 'ل', 'أ', 'ر', 'د', 'ن', '•', '/', '(', ')'];
 
 let seed = 1;
 const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
@@ -52,7 +52,10 @@ export function makeSample(cls, font, hard = 1) {
   x1.setTransform(sxs * Math.cos(rot), Math.sin(rot) * sys, -Math.sin(rot) * sxs + shx, sys * Math.cos(rot), S / 2 + R(-3, 3), S / 2 + R(-3, 3));
   x1.fillStyle = `rgb(${ink},${ink},${ink})`; x1.textAlign = 'center'; x1.textBaseline = 'middle';
   x1.font = `${rand() < 0.85 ? 'bold' : '600'} ${size.toFixed(1)}px "${font}", sans-serif`;
-  if (cls < 10) x1.fillText(String(cls), 0, 2);
+  if (cls === 1 && rand() < 0.35) { const bw = size * R(0.1, 0.17); x1.fillRect(-bw / 2, -size * 0.36, bw, size * 0.72); } // plain bar "1" (no flag, no foot)
+  else if (cls === 0 && rand() < 0.3) { const ow = size * R(0.36, 0.48), oh = size * 0.72, lw = size * R(0.1, 0.15), rr = ow / 2; // stadium "0"
+    x1.lineWidth = lw; x1.strokeStyle = x1.fillStyle; x1.beginPath(); x1.roundRect(-ow / 2, -oh / 2, ow, oh, rr); x1.stroke(); }
+  else if (cls < 10) x1.fillText(String(cls), 0, 2);
   else {
     const k = rand();
     if (k < 0.3) { x1.font = `bold ${(size * R(0.4, 0.9)).toFixed(1)}px "${font}", Tahoma, sans-serif`; x1.fillText(P(JUNK_TEXT), 0, 0); }
@@ -60,7 +63,7 @@ export function makeSample(cls, font, hard = 1) {
     else if (k < 0.75) { // half / clipped digit
       x1.save(); x1.beginPath(); const half = rand() < 0.5; x1.rect(half ? -40 : 0, -40, half ? 40 : 40, 80); if (rand() < 0.5) { x1.rect(-40, half ? 4 : -40, 80, 36); } x1.clip();
       x1.fillText(String(Math.floor(R(0, 10))), 0, 2); x1.restore();
-    } else if (k < 0.88) { x1.fillRect(-R(1.5, 3), -size * 0.38, R(3, 6), size * 0.76); } // country-strip separator bar
+    } else if (k < 0.88) { x1.fillRect(-1, -size * 0.5, R(1.5, 2.5), size * R(0.95, 1.2)); } // country-strip separator: hair-line, taller than a digit
     else { x1.lineWidth = R(3, 7); x1.strokeStyle = x1.fillStyle; x1.beginPath(); x1.arc(0, 0, R(10, 20), R(0, 3), R(3, 6)); x1.stroke(); } // dirt streak
   }
   x1.setTransform(1, 0, 0, 1, 0, 0);
@@ -206,12 +209,13 @@ export async function train({ samples = 26000, hidden = 96, epochs = 14, lr = 0.
   };
   const r4 = (a) => Array.from(a, (v) => +v.toFixed(5));
   const meta = {
-    version: 2, trainedAt: new Date().toISOString(), seconds: Math.round((performance.now() - t0) / 1000),
+    version: 3, trainedAt: new Date().toISOString(), seconds: Math.round((performance.now() - t0) / 1000),
     architecture: `MLP ${nIn}→${hidden}→${nOut} (ReLU, softmax), int8 weights`,
     samples: { train: tr.X.length, validation: va.X.length, unseenFont: ho?.X.length || 0 },
     fonts, heldOutFont: holdout[0] || null,
     augmentations: ['distance 11–44 px digit height', 'perspective shear ±0.22', 'rotation ±5°', 'motion blur 1–4 px (mostly vertical)', 'focus blur', 'night / low contrast', 'sensor noise', 'uneven lighting', 'dirt & smudges'],
-    junkClass: 'country-strip letters (JOR/الأردن), separator bar, screws, smudges, half digits',
+    junkClass: 'country-strip letters (J/R/A/N, الأردن), hair-line separator, screws, smudges, half digits — not O or a plain bar (they are 0 and 1 on plates)',
+    plateGlyphs: 'plain bar 1 and stadium 0 as drawn on Jordanian plates; condensed DIN-style faces',
     accuracy: { validation: +(val.acc * 100).toFixed(2), unseenFont: unseen ? +(unseen.acc * 100).toFixed(2) : null, cleanDigits: +(easy.acc * 100).toFixed(2) },
     perClassValidation: Object.fromEntries(CLASSES.split('').map((c, i) => [c === 'x' ? 'junk' : c, val.per[i] == null ? null : +(val.per[i] * 100).toFixed(1)])),
     history,
