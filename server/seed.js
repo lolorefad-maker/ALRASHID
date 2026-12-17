@@ -431,21 +431,23 @@ tx(() => {
 });
 }
 
-run(`UPDATE branches SET name = 'الراشد — شارع الأردن', short_name = 'الراشد • الأردن', code = 'JORDAN', phone = '06 555 1234', address = 'عمّان — شارع الأردن', invoice_prefix = 'RS', color = '#C9A227' WHERE id = 1`);
+// the centre has ONE branch (Awajan, Russeifa). DEMO_BRANCHES=3 rebuilds the old three-branch demo — only the multi-branch tests need it.
+const MULTI = Number(process.env.DEMO_BRANCHES || 1) >= 3;
+run(`UPDATE branches SET name = 'الراشد — الرصيفة، عوجان', short_name = 'الراشد • عوجان', code = 'JORDAN', phone = '06 555 1234', address = 'الرصيفة — عوجان', city = 'الرصيفة', invoice_prefix = 'RS', color = '#C9A227' WHERE id = 1`);
 const COPY = (to) => {
   run(`INSERT INTO services(branch_id, dept, name, size_class, price, est_minutes, labor_cost, active) SELECT ?, dept, name, size_class, price, est_minutes, labor_cost, active FROM services WHERE branch_id = 1`, [to]);
   run(`INSERT INTO items(branch_id, sku, name, dept, category, unit, cost, price, qty, reorder_level, attrs, warranty_months, supplier_id, active) SELECT ?, sku, name, dept, category, unit, cost, price, 0, reorder_level, attrs, warranty_months, supplier_id, active FROM items WHERE branch_id = 1`, [to]);
 };
 const ALL5 = ['wash', 'tires', 'oil', 'electric', 'accessories'];
 run(`UPDATE branches SET depts = ? WHERE id = 1`, [JSON.stringify(ALL5)]);
-run(`INSERT INTO branches(id, code, name, short_name, phone, address, city, invoice_prefix, depts, color, sort) VALUES (2, 'KHALDA', 'الراشد — خلدا', 'الراشد • خلدا', '06 533 7788', 'عمّان — خلدا، شارع وصفي التل', 'عمّان', 'RK', ?, '#0891B2', 2)`, [JSON.stringify(['wash', 'oil', 'tires'])]);
-run(`INSERT INTO branches(id, code, name, short_name, phone, address, city, invoice_prefix, depts, color, sort) VALUES (3, 'AIRPORT', 'الراشد إكسبرس — طريق المطار', 'الراشد إكسبرس', '06 444 9911', 'عمّان — طريق المطار', 'عمّان', 'RX', ?, '#DB2777', 3)`, [JSON.stringify(['wash', 'accessories'])]);
-COPY(2); COPY(3);
-demoBranch(1, { depts: ALL5, scale: 1, prefix: 'RS', mix: { oil: 1, tires: 1, accessories: 1 }, user: 'jordan', short: 'الأردن' });
-demoBranch(2, { depts: ['wash', 'oil', 'tires'], scale: 0.6, prefix: 'RK', mix: { oil: 1.4, tires: 1.3, accessories: 0 }, user: 'khalda', short: 'خلدا' });
-demoBranch(3, { depts: ['wash', 'accessories'], scale: 0.4, prefix: 'RX', mix: { oil: 0, tires: 0, accessories: 2.2 }, user: 'airport', short: 'إكسبرس' });
+if (MULTI) run(`INSERT INTO branches(id, code, name, short_name, phone, address, city, invoice_prefix, depts, color, sort) VALUES (2, 'KHALDA', 'الراشد — خلدا', 'الراشد • خلدا', '06 533 7788', 'عمّان — خلدا، شارع وصفي التل', 'عمّان', 'RK', ?, '#0891B2', 2)`, [JSON.stringify(['wash', 'oil', 'tires'])]);
+if (MULTI) run(`INSERT INTO branches(id, code, name, short_name, phone, address, city, invoice_prefix, depts, color, sort) VALUES (3, 'AIRPORT', 'الراشد إكسبرس — طريق المطار', 'الراشد إكسبرس', '06 444 9911', 'عمّان — طريق المطار', 'عمّان', 'RX', ?, '#DB2777', 3)`, [JSON.stringify(['wash', 'accessories'])]);
+if (MULTI) { COPY(2); COPY(3); }
+demoBranch(1, { depts: ALL5, scale: 1, prefix: 'RS', mix: { oil: 1, tires: 1, accessories: 1 }, user: 'jordan', short: 'عوجان' });
+if (MULTI) demoBranch(2, { depts: ['wash', 'oil', 'tires'], scale: 0.6, prefix: 'RK', mix: { oil: 1.4, tires: 1.3, accessories: 0 }, user: 'khalda', short: 'خلدا' });
+if (MULTI) demoBranch(3, { depts: ['wash', 'accessories'], scale: 0.4, prefix: 'RX', mix: { oil: 0, tires: 0, accessories: 2.2 }, user: 'airport', short: 'إكسبرس' });
 // wash subscription packages on every branch (sold from "Subscriptions")
-for (const b of [1, 2, 3]) {
+for (const b of MULTI ? [1, 2, 3] : [1]) {
   run(`INSERT INTO sub_plans(branch_id, name, price, days, washes, dept) VALUES (?, 'باقة 4 غسلات شهرية', 18, 30, 4, 'wash')`, [b]);
   run(`INSERT INTO sub_plans(branch_id, name, price, days, washes, dept) VALUES (?, 'غسيل غير محدود — شهر', 35, 30, NULL, 'wash')`, [b]);
 }
@@ -464,4 +466,4 @@ const stats = {
   customers: val('SELECT COUNT(*) FROM customers'), vehicles: val('SELECT COUNT(*) FROM vehicles'), open: val(`SELECT COUNT(*) FROM visits WHERE status='open'`),
 };
 console.log('✓ demo data ready', stats);
-console.log('  logins (password Rashed@2026): admin, manager, accountant (all branches) · cashier, wash, tires, oil, electric, accessories, tech (branch 1) · khalda_mgr, khalda_cashier · airport_mgr, airport_cashier');
+console.log('  logins (password Rashed@2026): admin, manager, accountant (all branches) · cashier, wash, tires, oil, electric, accessories, tech' + (MULTI ? ' · khalda_mgr, khalda_cashier · airport_mgr, airport_cashier (DEMO_BRANCHES=3)' : ' · one branch: Awajan, Russeifa'));

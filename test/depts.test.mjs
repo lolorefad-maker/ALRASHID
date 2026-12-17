@@ -1,4 +1,4 @@
-// Department users see only their own department. Run with the server up after `npm run seed:demo`.
+// Department users see only their own department. Run with the server up after `DEMO_BRANCHES=3 npm run seed:demo` (needs the multi-branch demo).
 const BASE = process.env.BASE || 'http://localhost:4100';
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  ✓', m); } else { fail++; console.log('  ✗', m); } };
