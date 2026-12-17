@@ -1,0 +1,108 @@
+<!doctype html><meta charset="utf-8"><title>plate generator</title>
+<body style="background:#222;color:#eee;font:13px monospace"><div id="st"></div><div id="pv"></div>
+<script>
+// Synthetic Jordanian plates as a gate camera sees them, cropped the way the live engine crops them, 128×64 JPEG.
+// Long plates (front): [الأردن / JORDAN strip] [code-number], dealer text under the plate, plastic holder.
+// Square plates (rear): small JORDAN · الأردن line, code on top, number below.
+const OW = 128, OH = 64;
+const FONTS = new URLSearchParams(location.search).get('holdout') ? ['Verdana', 'Segoe UI', 'Lucida Sans Unicode', 'Gadugi'] : ['Bahnschrift SemiCondensed', 'Bahnschrift Condensed', 'Bahnschrift', 'Arial Narrow', 'Arial', 'Segoe UI Semibold', 'Tahoma', 'Calibri', 'Franklin Gothic Medium', 'Trebuchet MS'];
+const DEALER = ['شمبيت موتورز', 'الوكالة الأولى', 'معرض الأمانة', 'AUTO GALLERY', 'TOYOTA', 'المركزية للسيارات', 'معرض النخبة', 'CITY MOTORS', ''];
+let seed = 1;
+const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+const R = (a, b) => a + rand() * (b - a), P = (a) => a[Math.floor(rand() * a.length)], I = (a, b) => Math.floor(R(a, b + 1));
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+function plateText() {
+  const code = rand() < 0.12 ? String(I(1, 9)) : String(I(10, 50));
+  const num = rand() < 0.15 ? String(I(1000, 9999)) : String(I(10000, 99999));
+  return [code, num];
+}
+// one digit, with the plain-bar "1" and rounded "0" of real plates
+function digit(x, ch, cx, cy, size, font, plain) {
+  if (ch === '1' && plain) { const bw = size * R(0.11, 0.15); x.fillRect(cx - bw / 2, cy - size * 0.36, bw, size * 0.72); return size * 0.32; }
+  x.font = `bold ${size}px "${font}", Arial`; x.fillText(ch, cx, cy + size * 0.03); return x.measureText(ch).width;
+}
+function drawLong(x, W, H, code, num, o) {
+  const ink = o.ink;
+  x.fillStyle = o.paper; x.fillRect(0, 0, W, H);
+  x.strokeStyle = ink; x.lineWidth = H * R(0.03, 0.06); x.strokeRect(x.lineWidth / 2, x.lineWidth / 2, W - x.lineWidth, H - x.lineWidth);
+  x.fillStyle = ink; x.textAlign = 'center'; x.textBaseline = 'middle';
+  const stripW = W * R(0.17, 0.21);
+  x.font = `bold ${H * R(0.2, 0.26)}px Tahoma, Arial`; x.fillText('الأردن', stripW / 2 + W * 0.01, H * 0.36);
+  x.font = `bold ${H * R(0.15, 0.2)}px Arial`; x.fillText(rand() < 0.75 ? 'JORDAN' : 'JOR', stripW / 2 + W * 0.01, H * 0.68);
+  if (rand() < 0.4) x.fillRect(stripW + W * 0.01, H * 0.14, Math.max(1, H * 0.03), H * 0.72);
+  // number: measure then centre in the right part
+  const size = H * R(0.66, 0.8), font = o.font, plain = o.plain;
+  const chars = [...code, '-', ...num];
+  x.font = `bold ${size}px "${font}", Arial`;
+  const widths = chars.map((c) => (c === '-' ? size * 0.3 : c === '1' && plain ? size * 0.36 : x.measureText(c).width * 1.04));
+  let tot = widths.reduce((a, b) => a + b, 0); const avail = W - stripW - W * 0.06;
+  const k = tot > avail ? avail / tot : 1; let cx = stripW + W * 0.03 + (avail - tot * k) / 2;
+  chars.forEach((c, i) => {
+    const w = widths[i] * k, mid = cx + w / 2;
+    if (c === '-') x.fillRect(mid - size * 0.08 * k, H * 0.52 - size * 0.04, size * 0.16 * k, size * 0.08);
+    else { x.save(); x.translate(mid, H * 0.52); x.scale(k, 1); digit(x, c, 0, 0, size, font, plain); x.restore(); }
+    cx += w;
+  });
+}
+function drawSquare(x, W, H, code, num, o) {
+  x.fillStyle = o.paper; x.fillRect(0, 0, W, H);
+  x.strokeStyle = o.ink; x.lineWidth = H * 0.03; x.strokeRect(x.lineWidth / 2, x.lineWidth / 2, W - x.lineWidth, H - x.lineWidth);
+  x.fillStyle = o.ink; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = `bold ${H * 0.09}px Arial`; x.fillText('JORDAN', W * 0.2, H * 0.12); x.font = `bold ${H * 0.1}px Tahoma`; x.fillText('الأردن', W * 0.8, H * 0.12);
+  x.font = `bold ${H * 0.34}px "${o.font}", Arial`; x.fillText(code, W / 2, H * 0.36);
+  x.font = `bold ${H * 0.38}px "${o.font}", Arial`; let t = num, tw = x.measureText(t).width; if (tw > W * 0.9) x.font = `bold ${H * 0.38 * (W * 0.9) / tw}px "${o.font}", Arial`; x.fillText(t, W / 2, H * 0.74);
+}
+function sample(idx) {
+  const [code, num] = plateText();
+  const square = rand() < 0.2;
+  const o = { font: P(FONTS), plain: rand() < 0.6, ink: `rgb(${I(5, 45)},${I(5, 45)},${I(5, 45)})`, paper: `rgb(${I(222, 255)},${I(222, 255)},${I(215, 252)})` };
+  const PW = square ? 260 : 480, PH = square ? 150 : 112;
+  const plate = mk(PW, PH), px = plate.getContext('2d');
+  (square ? drawSquare : drawLong)(px, PW, PH, code, num, o);
+  // dirt on the plate
+  if (rand() < 0.35) for (let i = 0, n = I(1, 4); i < n; i++) { px.fillStyle = `rgba(${I(80, 130)},${I(65, 100)},${I(40, 70)},${R(0.12, 0.45)})`; px.beginPath(); px.ellipse(R(0, PW), R(0, PH), R(6, 40), R(5, 22), R(0, 3), 0, 6.3); px.fill(); }
+  // scene: car body / holder around the plate, then the plate with perspective
+  const S = mk(PW * 1.9, PH * 2.6), sx = S.getContext('2d');
+  const body = I(10, 230); sx.fillStyle = `rgb(${body},${body + I(-10, 10)},${body + I(-10, 15)})`; sx.fillRect(0, 0, S.width, S.height);
+  if (rand() < 0.6) { sx.fillStyle = `rgb(${I(10, 40)},${I(10, 40)},${I(10, 40)})`; sx.fillRect(0, S.height * 0.62, S.width, S.height * 0.08); } // grille / bumper line
+  const cx = S.width / 2, cy = S.height / 2;
+  // plastic holder with dealer text under the plate
+  if (!square && rand() < 0.7) {
+    sx.save(); sx.translate(cx, cy); sx.fillStyle = `rgb(${I(15, 45)},${I(15, 45)},${I(15, 45)})`; sx.fillRect(-PW / 2 - 8, -PH / 2 - 6, PW + 16, PH + 34);
+    sx.fillStyle = rand() < 0.5 ? '#e8e8e8' : '#c9a14a'; sx.font = `bold ${R(13, 18)}px Tahoma`; sx.textAlign = 'center'; sx.fillText(P(DEALER), R(-60, 60), PH / 2 + 20); sx.restore();
+  }
+  const rot = R(-0.09, 0.09), shx = R(-0.25, 0.25), shy = R(-0.08, 0.08), sc = R(0.9, 1.05);
+  sx.setTransform(sc * Math.cos(rot), Math.sin(rot) + shy, -Math.sin(rot) + shx, sc * Math.cos(rot) * R(0.85, 1.1), cx, cy);
+  sx.drawImage(plate, -PW / 2, -PH / 2); sx.setTransform(1, 0, 0, 1, 0, 0);
+  // lighting: glare / shadow gradient
+  if (rand() < 0.5) { const g = sx.createLinearGradient(R(0, S.width), 0, R(0, S.width), S.height); g.addColorStop(0, `rgba(255,255,255,${R(0, 0.35)})`); g.addColorStop(1, `rgba(0,0,0,${R(0, 0.45)})`); sx.fillStyle = g; sx.fillRect(0, 0, S.width, S.height); }
+  // crop like the engines do: from tight (detector) to loose (local box + 22% left), small offsets
+  const bw = PW * sc * (1 + Math.abs(shx) * (PH / PW)), bh = PH * sc * (1 + Math.abs(shy) + Math.abs(rot));
+  const padL = R(0.02, 0.25) * bw, padR = R(0.02, 0.1) * bw, padT = R(0.04, 0.2) * bh, padB = R(0.04, 0.25) * bh;
+  const x0 = cx - bw / 2 - padL + R(-0.02, 0.02) * bw, y0 = cy - bh / 2 - padT, cw = bw + padL + padR, ch = bh + padT + padB;
+  // distance: plate width at the camera 60–260 px, then up to 128×64 (the model input)
+  const camW = Math.round(R(square ? 45 : 60, square ? 160 : 260)), camH = Math.max(8, Math.round(camW * ch / cw));
+  const cam = mk(camW, camH), cx2 = cam.getContext('2d');
+  const blur = rand() < 0.45 ? R(0.3, 1.2) : 0, mb = rand() < 0.35 ? R(1, 3.5) : 0;
+  cx2.filter = blur ? `blur(${blur.toFixed(2)}px)` : 'none';
+  if (!mb) cx2.drawImage(S, x0, y0, cw, ch, 0, 0, camW, camH);
+  else { const n = 6, ang = rand() < 0.75 ? Math.PI / 2 + R(-0.3, 0.3) : R(0, Math.PI); for (let i = 0; i < n; i++) { const t = (i / (n - 1) - 0.5) * mb * (cw / camW); cx2.globalAlpha = 1 / (i + 1); cx2.drawImage(S, x0 + Math.cos(ang) * t, y0 + Math.sin(ang) * t, cw, ch, 0, 0, camW, camH); } cx2.globalAlpha = 1; }
+  cx2.filter = 'none';
+  // night / IR: grayscale, low contrast, noise; day: colour noise
+  const night = rand() < 0.28, im = cx2.getImageData(0, 0, camW, camH), d = im.data, nz = R(0, night ? 45 : 18), gain = night ? R(0.45, 0.8) : R(0.8, 1.15), off = night ? R(0, 30) : R(-20, 20);
+  for (let i = 0; i < d.length; i += 4) { const gray = night ? (d[i] + d[i + 1] + d[i + 2]) / 3 : null; for (let c = 0; c < 3; c++) d[i + c] = Math.max(0, Math.min(255, (gray ?? d[i + c]) * gain + off + (rand() - 0.5) * nz)); }
+  cx2.putImageData(im, 0, 0);
+  const out = mk(OW, OH), ox = out.getContext('2d'); ox.imageSmoothingQuality = 'high'; ox.drawImage(cam, 0, 0, OW, OH);
+  return { data: out.toDataURL('image/jpeg', R(0.45, 0.92)), label: code + num };
+}
+window.run = async (n, start = 0, s0 = 20261217) => {
+  seed = s0 + start * 7919; const st = document.getElementById('st'); let batch = [];
+  for (let i = start; i < start + n; i++) {
+    const s = sample(i); batch.push({ name: `jo_${String(i).padStart(6, '0')}.jpg`, label: s.label, split: i % 10 === 0 ? 'val' : 'train', data: s.data });
+    if (batch.length === 200) { await fetch('/save' + location.search, { method: 'POST', body: JSON.stringify(batch) }); batch = []; st.textContent = `${i + 1 - start}/${n}`; await new Promise((r) => setTimeout(r, 0)); }
+  }
+  if (batch.length) await fetch('/save' + location.search, { method: 'POST', body: JSON.stringify(batch) });
+  window.DONE = (window.DONE || 0) + n; st.textContent = 'done ' + window.DONE;
+};
+window.preview = (k = 24) => { const pv = document.getElementById('pv'); pv.innerHTML = ''; for (let i = 0; i < k; i++) { const s = sample(i); const im = new Image(); im.src = s.data; im.title = s.label; im.style.cssText = 'width:256px;height:128px;margin:2px;image-rendering:pixelated'; pv.append(im); } };
+</script>

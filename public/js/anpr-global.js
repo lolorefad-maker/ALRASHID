@@ -6,7 +6,7 @@
 import { anpr } from './cv.js';
 
 const DET_URL = '/models/yolo-v9-t-640-license-plates-end2end.onnx';
-const OCR_URL = '/models/cct_s_v2_global.onnx';
+const OCR_URL = '/models/plate-ocr-jo.onnx'; // fast-plate-ocr cct-s-v2 global, fine-tuned on Jordanian plates (Al-Rashed)
 const DET_SIZE = 640, OCR_W = 128, OCR_H = 64, SLOTS = 10;
 const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_';
 const LOOK = { O: '0', Q: '0', D: '0', U: '0', I: '1', L: '1', T: '7', Z: '2', S: '5', B: '8', G: '6' };
