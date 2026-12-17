@@ -28,7 +28,11 @@ async function ask(agent, question) {
 }
 
 // numbers written in the answer (western or Arabic-Indic digits, thousands separators)
-const nums = (t) => (String(t).replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/٫/g, '.').replace(/(\d)[,٬](?=\d{3})/g, '$1').match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+// small counts the model writes as Arabic words ("سيارة واحدة", "فاتورتين") count as numbers too
+const WORDS = [[/(?:سيارة|فاتورة|زيارة|عميل|حالة|مرة) (?:واحدة?|وحيدة?)/g, 1], [/(?:اثنتان|اثنان|اثنين|اثنتين|سيارتين|سيارتان|فاتورتين|فاتورتان|زيارتين|زيارتان|عميلين)/g, 2], [/ثلاث(?:ة)? (?:سيارات|فواتير|زيارات|عملاء|حالات)/g, 3]];
+const wordNums = (t) => WORDS.flatMap(([re, n]) => (String(t).match(re) ? [n] : []));
+const nums = (t) => [...wordNums(t), ...digitNums(t)];
+const digitNums = (t) => (String(t).replace(/[٠-٩]/g, (c) => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/٫/g, '.').replace(/(\d)[,٬](?=\d{3})/g, '$1').match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
 const has = (t, gt, rel = 0.01, abs = 0.02) => nums(t).some((x) => Math.abs(Math.abs(x) - Math.abs(gt)) <= Math.max(abs, rel * Math.abs(gt)));
 const VENDOR = /google|gemini|gemma|anthropic|claude|openai|gpt|جوجل|غوغل|جيميني|كلود/i;
 
