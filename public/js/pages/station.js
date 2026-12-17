@@ -2,6 +2,7 @@
 import { api, html, icon, $, $$, on, int, pct, plate as plateTag, state, can, toast, errToast, ftime, esc } from '../lib.js';
 import { anpr, drawGray, drawMask, drawPlateBin, PlateTracker, loadModel, MODEL } from '../cv.js';
 import { TRAIN_FONTS, HOLDOUT_FONT, availableFonts } from '../ocr-train.js';
+import { anprPlus, loadGlobal, GLOBAL } from '../anpr-global.js';
 
 const W = 960, H = 540;
 const COLORS = ['#f8fafc', '#111827', '#9ca3af', '#4b5563', '#b91c1c', '#1d4ed8', '#1e3a8a', '#a16207', '#065f46', '#e5e7eb'];
@@ -27,6 +28,7 @@ function modelCard() {
 }
 
 export async function stationTab(el, head, setSub) {
+  loadGlobal(); // the global detector + OCR (≈13 MB, cached for a week) load in the background; until then the local engine works alone
   const [, devices, acc, vehicles] = await Promise.all([loadModel().then(() => null), api('/cameras/devices'), api('/cameras/accuracy'), can('customers.manage') ? api('/vehicles') : Promise.resolve([])]);
   const inDevices = devices.filter((d) => d.direction === 'in' && d.active);
   const known = vehicles.map((v) => v.plate).filter((p) => /^\d{2}-\d{5}$/.test(p));
@@ -234,9 +236,9 @@ export async function stationTab(el, head, setSub) {
     drawMask($('#p3', box), dbg.mask, W, H, dbg.box);
     drawPlateBin($('#p4', box), dbg);
   }
-  function frameStep(now) {
+  async function frameStep(now) {
     const dbg = {};
-    const r = anpr(scene, dbg);
+    const r = GLOBAL.ready ? await anprPlus(scene, dbg) : anpr(scene, dbg);
     stats.frames++;
     const done = tracker.push(r, now);
     if (r.located) {
@@ -258,9 +260,9 @@ export async function stationTab(el, head, setSub) {
     sx.fillStyle = '#000'; sx.fillRect(0, 0, W, H); sx.drawImage(vid, (W - dw) / 2, (H - dh) / 2, dw, dh);
     return true;
   }
-  function videoStep(now) {
+  async function videoStep(now) {
     if (!pass) pass = { truth: null, view: null, best: null };
-    const done = frameStep(now) || [];
+    const done = (await frameStep(now)) || [];
     for (const f of done) {
       if (f.frames < 2) continue; // a single-frame blip (sign, text) is not a car
       finishPass(pass, f); pass = { truth: null, view: null, best: null };
@@ -315,7 +317,7 @@ export async function stationTab(el, head, setSub) {
   // real camera: one manual snapshot (no motion available)
   async function process(truth) {
     const dbg = {};
-    const r = anpr(scene, dbg);
+    const r = GLOBAL.ready ? await anprPlus(scene, dbg) : anpr(scene, dbg);
     stats.ms.push(r.ms);
     pipelineViews(r, dbg);
     $('#p5', box).innerHTML = String(r.plate ? html`<span class="${truth && r.plate !== truth ? 'c-bad' : 'c-good'}">${r.plate}</span>` : html`<span class="c-warn">غير مقروءة</span>`);
@@ -338,7 +340,7 @@ export async function stationTab(el, head, setSub) {
   }
 
   // ---------- loop ----------
-  let lastT = 0, benching = false, frameNo = 0;
+  let lastT = 0, benching = false, frameNo = 0, busy = false;
   function tick(now) {
     if (!alive()) { stop(); return; }
     raf = requestAnimationFrame(tick);
@@ -346,7 +348,7 @@ export async function stationTab(el, head, setSub) {
     frames++;
     if (now - lastFps > 1000) { $('#fps', box).textContent = `${frames} fps`; frames = 0; lastFps = now; }
     if (opt.src === 'cam') { if (vid.readyState >= 2) sx.drawImage(vid, 0, 0, W, H); return; }
-    if (opt.src === 'video') { if (vid.readyState >= 2 && !vid.paused && drawVideoFrame() && (frameNo++ & 1) === 0) videoStep(now); return; }
+    if (opt.src === 'video') { if (vid.readyState >= 2 && !vid.paused && drawVideoFrame() && (frameNo++ & 1) === 0 && !busy) { busy = true; videoStep(now).finally(() => { busy = false; }); } return; }
     background();
     if (!car && now > gapUntil) { spawn(); pass = { truth: car.plate, view: car.view, best: null }; }
     const dt = Math.min(250, lastT ? now - lastT : 16.7); lastT = now;
@@ -357,7 +359,7 @@ export async function stationTab(el, head, setSub) {
     }
     postFx();
     const pb = car?.plateBox;
-    if (car && pb.w >= 48 && pb.w <= 270 && pb.y + pb.h < H - 4 && (frameNo++ & 1) === 0) frameStep(now);
+    if (car && pb.w >= 48 && pb.w <= 270 && pb.y + pb.h < H - 4 && (frameNo++ & 1) === 0 && !busy) { busy = true; frameStep(now).finally(() => { busy = false; }); }
     if (car && (car.view === 'rear' ? car.s < 0.3 : car.s > 1.75)) {
       const done = tracker.flush(now, true), p = pass;
       car = null; pass = null;
@@ -410,6 +412,7 @@ export async function stationTab(el, head, setSub) {
   ];
   async function bench(n = 40, { conds = CONDS.map((c) => c.key), engines = ['model', 'templates'] } = {}) {
     await loadModel();
+    if (engines.includes('global') && !(await loadGlobal())) engines = engines.filter((e) => e !== 'global');
     const saved = { light: opt.light, view: opt.view };
     const wasPaused = opt.paused; opt.paused = true; benching = true; car = null; pass = null;
     const res = [];
@@ -420,7 +423,7 @@ export async function stationTab(el, head, setSub) {
       const cars = Array.from({ length: n }, () => ({ plate: randomPlate(), light: c.light || pick(lights), view: c.view || 'front', format: c.view === 'rear' && Math.random() < 0.3 ? 'square' : 'long',
         font: c.holdout ? holdoutFont : pick(simFonts), width: c.width ? rnd(...c.width) : rnd(175, 200), blur: c.blur ? rnd(...c.blur) : 0, dirtSeed: Math.random() }));
       for (const eng of engines) {
-        MODEL.enabled = eng === 'model';
+        MODEL.enabled = eng !== 'templates';
         let ok = 0, unread = 0, wrong = 0, ms = 0, frames = 0, dirOk = 0; const wrongs = [];
         for (let i = 0; i < n; i++) {
           const cc = cars[i];
@@ -433,14 +436,14 @@ export async function stationTab(el, head, setSub) {
             // single frame at the trigger point (the old engine had no tracking)
             car.s = cc.width / (cc.format === 'square' ? 100 : 170);
             background(); drawCar(car); postFx();
-            const r = anpr(scene, {}); ms += r.ms; frames++;
+            const r = eng === 'global' ? await anprPlus(scene, {}) : anpr(scene, {}); ms += r.ms; frames++;
             read = r.plate;
           } else {
             const tr = new PlateTracker({ maxGapMs: 1e9 });
             let t = 0;
             for (let s = cc.view === 'rear' ? 1.45 : 0.5; cc.view === 'rear' ? s > 0.42 : s < 1.25; s = cc.view === 'rear' ? s / 1.07 : s * 1.07) {
               car.s = s; background(); drawCar(car); postFx();
-              const r = anpr(scene, {}); ms += r.ms; frames++;
+              const r = eng === 'global' ? await anprPlus(scene, {}) : anpr(scene, {}); ms += r.ms; frames++;
               tr.push(r, t); t += 66;
             }
             const f = tr.flush(t, true).sort((a, b) => b.frames - a.frames)[0];
@@ -450,7 +453,7 @@ export async function stationTab(el, head, setSub) {
           if (!read) unread++; else if (read === cc.plate) ok++; else { wrong++; wrongs.push({ truth: cc.plate, read, font: cc.font, light: cc.light, format: cc.format }); }
           if (i % 4 === 3) await new Promise((z) => setTimeout(z, 0));
         }
-        row.by[eng] = { ok, unread, wrong, acc: (ok / n) * 100, msPerFrame: ms / Math.max(1, frames), frames: frames / n, dir: c.tracked && eng === 'model' ? (dirOk / n) * 100 : null, wrongs };
+        row.by[eng] = { ok, unread, wrong, acc: (ok / n) * 100, msPerFrame: ms / Math.max(1, frames), frames: frames / n, dir: c.tracked && eng !== 'templates' ? (dirOk / n) * 100 : null, wrongs };
       }
       res.push(row);
     }
@@ -474,12 +477,13 @@ export async function stationTab(el, head, setSub) {
   on(box, 'click', '#bench', async (e, b) => {
     b.disabled = true;
     const n = 30;
-    $('#benchOut', box).innerHTML = `<div class="small muted">جاري اختبار ${CONDS.length * n} سيارة بمحركين…</div>`;
-    const r = await bench(n);
+    $('#benchOut', box).innerHTML = `<div class="small muted">جاري اختبار ${CONDS.length * n} سيارة بثلاث محركات… (المحرك العالمي أبطأ، عدة دقائق)</div>`;
+    const r = await bench(n, { engines: ['templates', 'model', 'global'] });
+    const hasG = r.some((x) => x.by.global);
     b.disabled = false;
     const cls = (a) => (a >= 95 ? 'c-good' : a >= 85 ? 'c-warn' : 'c-bad');
-    $('#benchOut', box).innerHTML = String(html`<table class="tbl"><thead><tr><th>الحالة</th><th class="n">قبل (قوالب)</th><th class="n">بعد (نموذج مدرّب${r.some((x) => x.tracked) ? ' + تتبع' : ''})</th><th class="n">خطأ</th><th class="n">الاتجاه</th></tr></thead><tbody>
-      ${r.map((x) => html`<tr><td>${x.label}</td><td class="n ${cls(x.by.templates.acc)}">${pct(x.by.templates.acc)}</td><td class="n b ${cls(x.by.model.acc)}">${pct(x.by.model.acc)}</td><td class="n ${x.by.model.wrong ? 'c-bad' : ''}">${x.by.model.wrong}</td><td class="n">${x.by.model.dir != null ? pct(x.by.model.dir) : '—'}</td></tr>`)}</tbody></table>
-      <div class="xs muted mt-s">${n} سيارة لكل حالة، نفس السيارات للمحركين. "قبل" = المطابقة بالقوالب على إطار واحد. غير المقروءة لا تفتح أمر عمل بالخطأ — تُراجع أو يقرأها رؤية الراشد AI.</div>`);
+    $('#benchOut', box).innerHTML = String(html`<table class="tbl"><thead><tr><th>الحالة</th><th class="n">قبل (قوالب)</th><th class="n">بعد (نموذج مدرّب${r.some((x) => x.tracked) ? ' + تتبع' : ''})</th>${hasG ? html`<th class="n">عالمي + محلي (محركان متفقان)</th>` : ''}<th class="n">خطأ</th><th class="n">الاتجاه</th></tr></thead><tbody>
+      ${r.map((x) => html`<tr><td>${x.label}</td><td class="n ${cls(x.by.templates.acc)}">${pct(x.by.templates.acc)}</td><td class="n b ${cls(x.by.model.acc)}">${pct(x.by.model.acc)}</td>${x.by.global ? html`<td class="n b ${cls(x.by.global.acc)}">${pct(x.by.global.acc)}</td>` : ''}<td class="n ${x.by.model.wrong + (x.by.global?.wrong || 0) ? 'c-bad' : ''}">${x.by.model.wrong + (x.by.global?.wrong || 0)}</td><td class="n">${x.by.model.dir != null ? pct(x.by.model.dir) : '—'}</td></tr>`)}</tbody></table>
+      <div class="xs muted mt-s">${n} سيارة لكل حالة، نفس السيارات لكل المحركات. "قبل" = المطابقة بالقوالب على إطار واحد. "عالمي" = كاشف YOLOv9 + قارئ fast-plate-ocr المدرّبان على نمر حقيقية من 66 دولة، ولا تُقبل القراءة من إطار واحد إلا إذا اتفق المحركان. غير المقروءة لا تفتح أمر عمل بالخطأ — تُراجع أو يقرأها رؤية الراشد AI.</div>`);
   });
 }

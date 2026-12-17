@@ -50,6 +50,7 @@ const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream', '.yaml': 'text/plain; charset=utf-8',
 };
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -73,10 +74,13 @@ function serveStatic(req, res, pathname) {
     if (err || !st.isFile()) return send(res, 404, 'Not found');
     const ext = path.extname(file);
     const isImg = ['.png', '.svg', '.ico', '.jpg', '.woff2'].includes(ext);
+    // big model / runtime files (5–15 MB) change only with a new file name → cache them for a week
+    const isBig = ['.onnx', '.wasm'].includes(ext);
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       // revalidate code on every load so updates reach phones immediately
-      'Cache-Control': isImg ? 'public, max-age=86400' : 'no-cache',
+      'Cache-Control': isBig ? 'public, max-age=604800' : isImg ? 'public, max-age=86400' : 'no-cache',
+      'Content-Length': st.size,
       'Last-Modified': st.mtime.toUTCString(),
       ...SECURITY_HEADERS,
     });
