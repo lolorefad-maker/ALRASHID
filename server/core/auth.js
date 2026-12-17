@@ -23,6 +23,7 @@ export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('b
 export const PERMISSIONS = {
   'dashboard.view': 'عرض لوحة القيادة',
   'visits.manage': 'استقبال السيارات وأوامر العمل',
+  'appointments.view': 'عرض المواعيد والحجوزات (للجميع)',
   'invoices.create': 'إنشاء الفواتير وإضافة الخدمات',
   'invoices.issue': 'إصدار الفاتورة وقبض المبلغ',
   'invoices.discount': 'منح خصومات',
@@ -86,6 +87,9 @@ export const ROLES = {
   },
   worker: { name: 'عامل / فني', perms: ['visits.manage', 'invoices.create', 'inventory.view', 'customers.manage'] },
 };
+
+// every role sees the bookings (online + staff); creating / changing them stays with visits.manage
+for (const r of Object.values(ROLES)) if (!r.perms.includes('appointments.view')) r.perms.push('appointments.view');
 
 /** a 'dept_manager' with no department set is really a branch manager (older accounts) */
 const effectiveRole = (user) => (user.role === 'dept_manager' && !userDepts(user).length ? 'branch_manager' : user.role);

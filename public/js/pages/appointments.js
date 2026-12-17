@@ -8,6 +8,7 @@ export default async function (el, _, { setSub }) {
   async function load() {
     setQs({ date });
     const rows = await api('/appointments?date=' + date);
+    const mng = can('visits.manage'); // others only look
     const active = rows.filter((r) => ['booked', 'confirmed'].includes(r.status));
     setSub(`${rows.length} موعد · ${active.length} بانتظار الوصول`);
     const br = state.meta.branch;
@@ -20,7 +21,7 @@ export default async function (el, _, { setSub }) {
         <b class="small">${dayName(date)} ${fdate(date)}</b>
         <span class="grow"></span>
         ${state.meta.settings.booking?.online ? html`<button class="btn sm" data-link>${icon('link', 'sm')} رابط الحجز للعملاء</button>` : ''}
-        <button class="btn primary" data-new>${icon('plus')} موعد جديد</button>
+        ${mng ? html`<button class="btn primary" data-new>${icon('plus')} موعد جديد</button>` : ''}
       </div>
       <div class="card">${table([
         { label: 'الوقت', render: (r) => html`<b class="num">${r.start_at.slice(11, 16)}</b>` },
@@ -29,7 +30,7 @@ export default async function (el, _, { setSub }) {
         { label: 'القسم / الخدمة', render: (r) => html`${deptChip(r.dept)} <span class="small">${r.service_name || ''}</span>` },
         { label: 'المصدر', render: (r) => html`<span class="xs muted">${r.source === 'online' ? 'حجز إلكتروني' : r.created_by_name || 'موظف'}</span>` },
         { label: 'الحالة', render: (r) => html`<span class="badge ${ST[r.status]?.[0]}">${ST[r.status]?.[1] || r.status}</span>` },
-        { label: '', render: (r) => (['booked', 'confirmed'].includes(r.status) ? html`<div class="row" style="gap:4px;flex-wrap:nowrap">
+        { label: '', render: (r) => (!mng ? '' : ['booked', 'confirmed'].includes(r.status) ? html`<div class="row" style="gap:4px;flex-wrap:nowrap">
             <button class="btn xs good" data-arrive="${r.id}">${icon('car', 'sm')} وصل</button>
             ${r.status === 'booked' ? html`<button class="btn xs" data-st="confirmed" data-id="${r.id}">تأكيد</button>` : ''}
             <button class="btn xs ghost" data-st="no_show" data-id="${r.id}">لم يحضر</button>

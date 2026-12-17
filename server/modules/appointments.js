@@ -5,7 +5,7 @@ import { emit } from '../lib/webhooks.js';
 import { waitTimes } from './growth.js';
 import { all, one, insert, update, run, nowLocal, today, addDays, getSetting } from '../core/db.js';
 import { bad, notFound, str, num, required, HttpError } from '../core/http.js';
-import { perm, audit, ownRow } from '../core/auth.js';
+import { perm, audit, ownRow, userDepts } from '../core/auth.js';
 import { normalizePlate, normalizePhone } from '../lib/util.js';
 import { queueMessage, intlPhone, publicUrl } from '../lib/messaging.js';
 import { openVisit } from './visits.js';
@@ -101,10 +101,13 @@ const publicBranch = (code) => {
 };
 
 export default (r) => {
-  r.get('/api/appointments', perm('visits.manage'), (ctx) => {
+  r.get('/api/appointments', perm('visits.manage', 'appointments.view'), (ctx) => {
     const date = ctx.query.date || today();
-    return all(`SELECT a.*, s.name service_name, u.name created_by_name FROM appointments a LEFT JOIN services s ON s.id = a.service_id LEFT JOIN users u ON u.id = a.created_by
+    const rows = all(`SELECT a.*, s.name service_name, u.name created_by_name FROM appointments a LEFT JOIN services s ON s.id = a.service_id LEFT JOIN users u ON u.id = a.created_by
                 WHERE a.branch_id = ? AND date(a.start_at) = ? ORDER BY a.start_at, a.id`, [ctx.branch, date]);
+    // department staff see their own department's bookings
+    const ds = userDepts(ctx.user);
+    return ds.length ? rows.filter((a) => ds.includes(a.dept)) : rows;
   });
   r.get('/api/appointments/slots', perm('visits.manage'), (ctx) => slots(ctx.branch, ctx.query.date || today(), ctx.query.dept || 'wash'));
   r.post('/api/appointments', perm('visits.manage'), (ctx) => {
