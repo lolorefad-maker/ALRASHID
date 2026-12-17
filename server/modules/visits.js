@@ -14,20 +14,36 @@ export function openVisit({ plate, customer, vehicle = {}, odometer, notes, sour
     const B = ctx.branch;
     if (!B) throw bad('لا يوجد فرع محدد');
     const existing = one(`SELECT * FROM visits WHERE branch_id = ? AND plate = ? AND status = 'open' AND date(entered_at) = ?`, [B, p, (at || nowLocal()).slice(0, 10)]);
-    if (existing) {
-      if (camera_event_id && !existing.camera_event_id) update('visits', existing.id, { camera_event_id });
-      const inv = one('SELECT id FROM invoices WHERE visit_id = ?', [existing.id]);
-      return { visit_id: existing.id, invoice_id: inv?.id, existing: true };
-    }
-    // customer
-    let customerId = null;
     const veh = one('SELECT * FROM vehicles WHERE plate = ? AND branch_id = ?', [p, B]);
-    if (customer?.id) customerId = ownRow('customers', customer.id, ctx).id;
-    else if (customer?.phone || customer?.name) {
+    // customer from the form (id, or phone/name → existing or new customer); null when the form had none
+    const fromForm = () => {
+      if (customer?.id) return ownRow('customers', customer.id, ctx).id;
+      if (!customer?.phone && !customer?.name) return null;
       const phone = normalizePhone(customer.phone);
       const c = phone ? one('SELECT id FROM customers WHERE phone = ? AND branch_id = ?', [phone, B]) : null;
-      customerId = c?.id || insert('customers', { branch_id: B, name: str(customer.name, 120) || 'عميل نقدي', phone });
-    } else if (veh?.customer_id) customerId = veh.customer_id;
+      return c?.id || insert('customers', { branch_id: B, name: str(customer.name, 120) || 'عميل نقدي', phone });
+    };
+    if (existing) {
+      if (camera_event_id && !existing.camera_event_id) update('visits', existing.id, { camera_event_id });
+      const inv = one('SELECT id, status, customer_id FROM invoices WHERE visit_id = ?', [existing.id]);
+      // the camera usually opens the visit first (no customer): what reception types afterwards must not be lost
+      const formCustomer = source !== 'camera' ? fromForm() : null;
+      const hasVehicleInfo = Object.values(vehicle || {}).some((x) => x != null && x !== '') || odometer;
+      if (formCustomer && !existing.customer_id) {
+        update('visits', existing.id, { customer_id: formCustomer });
+        if (inv && inv.status === 'draft' && !inv.customer_id) update('invoices', inv.id, { customer_id: formCustomer });
+      }
+      if ((formCustomer && !existing.customer_id) || (source !== 'camera' && hasVehicleInfo)) {
+        const vehicleId = upsertVehicle({ plate: p, customer_id: existing.customer_id || formCustomer || veh?.customer_id, ...vehicle, odometer }, ctx);
+        if (!existing.vehicle_id) update('visits', existing.id, { vehicle_id: vehicleId });
+        if (odometer && !existing.odometer) update('visits', existing.id, { odometer: num(odometer) });
+        audit(ctx, 'update', 'visit', existing.id, { summary: `استكمال بيانات السيارة ${p} من الاستقبال${formCustomer && !existing.customer_id ? ' وربطها بالعميل' : ''}` });
+      }
+      return { visit_id: existing.id, invoice_id: inv?.id, existing: true, customer_linked: !!(formCustomer && !existing.customer_id) };
+    }
+    // customer
+    let customerId = fromForm();
+    if (!customerId && veh?.customer_id) customerId = veh.customer_id;
 
     const vehicleId = upsertVehicle({ plate: p, customer_id: customerId ?? veh?.customer_id, ...vehicle, odometer }, ctx);
     const visitId = insert('visits', {

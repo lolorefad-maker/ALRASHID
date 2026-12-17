@@ -96,7 +96,7 @@ export function entryModal(initialPlate = '') {
       });
       m.close();
       if (r.offline) { toast(`بدون إنترنت — حُفظ دخول السيارة ${d.plate} على الجهاز وسيُفتح أمر العمل عند رجوع الاتصال`); return; }
-      toast(r.existing ? 'السيارة مسجلة داخل المركز مسبقاً — تم فتح أمر العمل' : 'تم تسجيل دخول السيارة');
+      toast(r.existing ? (r.customer_linked ? 'السيارة داخل المركز (سجّلتها الكاميرا) — ربطنا العميل وفتحنا أمر العمل' : 'السيارة مسجلة داخل المركز مسبقاً — تم فتح أمر العمل') : 'تم تسجيل دخول السيارة');
       location.hash = '#/job/' + r.invoice_id;
     } catch (err) { errToast(err); b.disabled = false; }
   });

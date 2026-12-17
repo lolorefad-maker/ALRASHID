@@ -16,7 +16,7 @@ export default (r) => {
   // group view: compare every branch the user can see
   r.get('/api/branches/overview', perm('dashboard.view'), (ctx) => {
     const list = allowedBranches(ctx.user);
-    if (list.length < 2) throw forbidden('هذه الصفحة لأصحاب الصلاحية على أكثر من فرع');
+    if (!list.length) throw forbidden('لا يوجد فرع متاح لك'); // one branch still gets its own overview (no error page)
     const { from, to } = dateRange(ctx.query, 30);
     const rows = branchComparison(list, from, to);
     const sum = (f) => rows.reduce((a, b) => a + f(b), 0);

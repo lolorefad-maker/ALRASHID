@@ -99,6 +99,13 @@ const cam = await admin('/cameras/simulate', { method: 'POST', body: { plate: '7
 ok(cam.status === 200 && cam.data.visit?.invoice_id, 'camera read opens a job card automatically');
 const rec = (await admin('/cameras/reconcile')).data;
 ok(rec.unmatched.some((u) => u.plate === '77-12345'), 'unbilled camera entry appears for review');
+// the camera opened the visit with no customer; reception then types the customer — it must be attached, not dropped
+const phone = '07900' + String(Date.now()).slice(-5);
+const reVisit = await admin('/visits', { method: 'POST', body: { plate: '77-12345', customer: { name: 'عميل بعد الكاميرا', phone }, vehicle: { make: 'Kia', model: 'Rio', size_class: 'sedan' } } });
+ok(reVisit.status === 200 && reVisit.data.existing && reVisit.data.visit_id === cam.data.visit.visit_id && reVisit.data.customer_linked, 'reception on a camera-opened visit reuses it and links the customer');
+const camInv = (await admin('/invoices/' + cam.data.visit.invoice_id)).data;
+const invCust = camInv?.customer_id || camInv?.invoice?.customer_id || camInv?.customer?.id;
+ok(!!invCust, 'its draft invoice carries the new customer (' + (camInv?.customer?.name || camInv?.customer_name || invCust) + ')');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
