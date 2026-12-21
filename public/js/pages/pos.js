@@ -19,7 +19,7 @@ export default async function (el, _, { setSub }) {
   let last = null;
 
   function render() {
-    const list = all.filter((p) => (!filter || p.dept === filter) && (!p.size_class || p.size_class === size) && (!search || p.name.includes(search) || (p.barcode || '').includes(search) || (p.sku || '').toLowerCase().includes(search.toLowerCase())))
+    const list = all.filter((p) => (!filter || p.dept === filter) && (!p.size_class || p.size_class === size) && (!search || p.name.includes(search) || (p.barcode || '').includes(search) || (p.sku || '').toLowerCase().includes(search.toLowerCase()) || (p.attrs?.part_no || '').toLowerCase().includes(search.toLowerCase())))
       .sort((a, b) => (a.dept === b.dept ? rank(a) - rank(b) : 0));
     const sized = all.some((p) => p.size_class && (!filter || p.dept === filter));
     const subtotal = cart.reduce((a, l) => a + l.price * l.qty, 0);
@@ -36,7 +36,7 @@ export default async function (el, _, { setSub }) {
         <div class="pos-grid">${list.length ? list.map((p) => html`<button class="pos-tile" data-add="${p.key}" style="--dc:${dept(p.dept).color}" ${p.type === 'item' && p.qty <= 0 ? 'data-out' : ''}>
           ${picImg(p, 84)}
           <b>${p.name}</b>
-          <span class="row" style="gap:6px;justify-content:space-between;width:100%"><span class="num b">${money(p.price, 3)}${p.type === 'item' && isMeasured(p.unit) ? html`<small class="muted"> / ${p.unit}</small>` : ''}</span>${p.type === 'item' ? html`<span class="xs ${p.qty <= 0 ? 'c-bad' : 'muted'}">${p.qty <= 0 ? 'نفد' : qty(p.qty)}</span>` : html`<span class="xs muted">${p.dept === 'cafe' ? 'تحضير' : p.est_minutes ? p.est_minutes + ' دقيقة' : 'خدمة'}</span>`}</span>
+          <span class="row" style="gap:6px;justify-content:space-between;width:100%"><span class="num b">${p.type === 'item' && !(p.price > 0) ? html`<span class="badge warn">بدون سعر</span>` : money(p.price, 3)}${p.price > 0 && p.type === 'item' && isMeasured(p.unit) ? html`<small class="muted"> / ${p.unit}</small>` : ''}</span>${p.type === 'item' ? html`<span class="xs ${p.qty <= 0 ? 'c-bad' : 'muted'}">${p.qty <= 0 ? 'نفد' : qty(p.qty)}</span>` : html`<span class="xs muted">${p.dept === 'cafe' ? 'تحضير' : p.est_minutes ? p.est_minutes + ' دقيقة' : 'خدمة'}</span>`}</span>
         </button>`) : html`<div class="card" style="grid-column:1/-1">${empty('لا توجد أصناف — أضفها من المخزون أو باستيراد Excel')}</div>`}</div>
       </div>
       ${cart.length ? html`<button type="button" class="pos-cartbar" data-gocart><span class="badge gold">${cart.length}</span><b class="grow">عرض الفاتورة والدفع</b><b class="num">${money(total, 3)} د.أ</b>${icon('receipt', 'sm')}</button>` : ''}
@@ -62,12 +62,26 @@ export default async function (el, _, { setSub }) {
   // items sold by kilo/litre ask for the amount (¼, كيلو وربع, by money…); everything else adds 1
   async function add(p, n) {
     if (!p) return;
+    if (p.type === 'item' && !(p.price > 0)) return askPrice(p);
     const measured = p.type === 'item' && isMeasured(p.unit);
     if (n == null) { n = measured ? await askQty({ name: p.name, unit: p.unit, price: p.price }) : 1; if (!n) return; }
     if (p.type === 'item' && p.qty <= 0) toast(`${p.name}: المخزون صفر — سيتم رفض البيع عند الإصدار`, 'err');
     const ex = cart.find((l) => l.key === p.key);
     if (ex) ex.qty = Math.round((ex.qty + n) * 1000) / 1000; else cart.push({ key: p.key, type: p.type, id: p.id, name: p.size_class ? `${p.name} — ${SIZES[p.size_class] || p.size_class}` : p.name, price: p.price, qty: n, unit: p.unit, measured });
     render();
+  }
+  // a product that arrived without a selling price: whoever manages the stock sets it here once, others are told whom to ask
+  function askPrice(p) {
+    if (!can('inventory.manage')) return toast(`${p.name}: بدون سعر بيع — اطلب من المدير تحديد السعر`, 'err');
+    const m = modal({ title: 'تحديد سعر البيع', body: html`<form class="form" id="pf"><b>${p.name}</b><label class="field"><span>سعر البيع شامل الضريبة (د.أ)</span><input class="input" name="price" inputmode="decimal" dir="ltr" data-scan required></label>
+      <div class="small muted">يُحفظ السعر على الصنف لكل المبيعات القادمة.</div></form>`, footer: html`<button class="btn primary" data-save>حفظ وإضافة للفاتورة</button><button class="btn ghost" data-close>إلغاء</button>` });
+    const save = async () => {
+      const price = Number(m.el.querySelector('[name=price]').value.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫,]/g, '.'));
+      if (!(price > 0)) return toast('اكتب سعراً صحيحاً', 'err');
+      try { await api('/items/' + p.id, { method: 'PUT', body: { price } }); p.price = price; const mine = all.find((x) => x.key === p.key); if (mine) mine.price = price; m.close(); add(p); } catch (e) { errToast(e); }
+    };
+    on(m.el, 'click', '[data-save]', save); on(m.el, 'submit', '#pf', (e) => { e.preventDefault(); save(); });
+    m.el.querySelector('[name=price]').focus();
   }
   async function byCode(code) {
     const c = String(code).trim();

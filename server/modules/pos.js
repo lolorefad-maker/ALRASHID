@@ -53,7 +53,7 @@ export default (r) => {
   r.get('/api/pos/catalog', perm('invoices.issue', 'invoices.create'), (ctx) => {
     const depts = DEPTS(ctx.branch).map((d) => d.code).filter((d) => canDept(ctx.user, d));
     const inList = depts.map((d) => `'${d}'`).join(',') || "''";
-    const items = all(`SELECT id, sku, barcode, name, dept, category, unit, price, qty, attrs, image FROM items WHERE branch_id = ? AND active = 1 AND price > 0 AND dept IN (${inList}) ORDER BY dept, category, name`, [ctx.branch])
+    const items = all(`SELECT id, sku, barcode, name, dept, category, unit, price, qty, attrs, image FROM items WHERE branch_id = ? AND active = 1 AND (price > 0 OR (category != 'consumable' AND supplier_id IS NOT NULL AND qty > 0 AND name NOT LIKE '%ليس للبيع%')) AND dept IN (${inList}) ORDER BY dept, category, name` /* products still waiting for a selling price are shown too, marked */, [ctx.branch])
       .map((i) => withImageUrl({ ...i, attrs: parseJSON(i.attrs, {}), type: 'item' }, 'item'));
     const services = all(`SELECT id, dept, name, price, size_class, est_minutes, image FROM services WHERE branch_id = ? AND active = 1 AND price > 0 AND dept IN (${inList}) ORDER BY dept, name`, [ctx.branch]).map((s) => withImageUrl({ ...s, type: 'service' }, 'service'));
     return { depts, items, services };

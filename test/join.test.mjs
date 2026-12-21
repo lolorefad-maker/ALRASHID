@@ -83,10 +83,13 @@ const cm = await admin('/purchases/import/commit', { file: file(rows), paid: 'ca
 const it = q1('SELECT * FROM items WHERE sku = ?', sku), it2 = q1('SELECT * FROM items WHERE sku = ?', sku + 'b');
 ok(cm.status === 200 && it.qty === 4 && it.cost === 29 && it.price === 0 && it2.cost === 5 && JSON.parse(it.attrs).size === '205/55R16', 'stock, real cost with tax, size; no invented selling price', JSON.stringify(it));
 ok((await admin('/purchases/import/commit', { file: file(rows), paid: 'cash' })).data.new === 0 && q1('SELECT qty FROM items WHERE sku = ?', sku).qty === 4, 'the same file twice adds nothing');
+const pc = (await cashier('/pos/catalog')).data.items; ok(pc.some((x) => x.id === it.id && x.price === 0), 'the cashier sees the new product before it is priced');
 const s0 = await admin('/pos/sale', { lines: [{ item_id: it.id, qty: 1 }], payment_method: 'cash' });
 const d2 = (await admin('/visits', { plate: rnd() })).data; const add = await admin(`/invoices/${d2.invoice_id}/lines`, { dept: 'tires', entries: [{ kind: 'item', item_id: it.id, qty: 1 }] });
 ok(add.status === 400 && /بدون سعر/.test(add.text) && s0.status !== 200, 'a product without a price cannot be sold for zero', add.text + s0.text.slice(0, 80));
 ok((await admin(`/invoices/${d2.invoice_id}/lines`, { dept: 'tires', entries: [{ kind: 'item', item_id: it.id, qty: 1, unit_price: 45 }] })).status === 200, 'typing a price on the line works');
+await admin('/items/' + it.id, { price: 45 }, 'PUT'); const s1 = await cashier('/pos/sale', { lines: [{ item_id: it.id, qty: 1 }], payment_method: 'cash' }); const i1 = q1('SELECT * FROM items WHERE id = ?', it.id);
+ok(s1.status === 200 && s1.data.total === 45 && i1.price === 45 && i1.cost === 29 && i1.name === it.name, 'once priced, the cashier sells it', s1.text.slice(0, 200));
 await admin('/accounting/trial');
 const j = q1("SELECT j.id, (SELECT SUM(debit) FROM journal_lines WHERE entry_id = j.id) d, (SELECT SUM(credit) FROM journal_lines WHERE entry_id = j.id AND account_code = '1100') c FROM journal_entries j WHERE ref_type = 'purchase' AND ref_id = ?", cm.data.ids[0]);
 ok(!!j && (Math.abs(j.d - 126) < 0.001 && Math.abs(j.c - 126) < 0.001), 'books: stock up, cash down, balanced', JSON.stringify(j));
