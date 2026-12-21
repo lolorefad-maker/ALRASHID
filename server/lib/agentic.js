@@ -1,6 +1,7 @@
 // Al-Rashed AI — tool-using agents. Each of the nine virtual employees can plan, pull exact numbers from the
 // system through tools, calculate precisely, consult a colleague, and file proposals that wait for the owner.
 // Nothing here can change money, stock or invoices: the only write is a *proposed* decision.
+import { gateReport } from './gate-stats.js';
 import { DatabaseSync } from 'node:sqlite';
 import { all, one, val, insert, today, addDays, DB_PATH } from '../core/db.js';
 import { userBranches } from '../core/auth.js';
@@ -52,7 +53,7 @@ export function calculate(input) {
 
 // ---------- read-only SQL for group-level users (secret tables are blocked at the engine level) ----------
 const BLOCKED = new Set(['users', 'sessions', 'api_keys', 'settings', 'password_resets', 'sso_codes', 'built_systems', 'linked_systems', 'offline_ops', 'audit_log']);
-const SQL_TABLES = ['branches', 'departments', 'invoices', 'invoice_lines', 'invoice_returns', 'line_consumables', 'payments', 'customers', 'vehicles', 'items', 'services', 'stock_moves', 'purchases', 'purchase_lines', 'suppliers', 'expenses', 'employees', 'attendance', 'payroll', 'visits', 'camera_events', 'cash_closings', 'appointments', 'subscriptions', 'sub_plans', 'loyalty_moves', 'accounts', 'journal_entries', 'journal_lines', 'ai_decisions', 'external_sales'];
+const SQL_TABLES = ['branches', 'departments', 'invoices', 'invoice_lines', 'invoice_returns', 'line_consumables', 'payments', 'customers', 'vehicles', 'items', 'services', 'stock_moves', 'purchases', 'purchase_lines', 'suppliers', 'expenses', 'employees', 'attendance', 'payroll', 'visits', 'camera_events', 'cash_closings', 'appointments', 'subscriptions', 'sub_plans', 'loyalty_moves', 'accounts', 'journal_entries', 'journal_lines', 'ai_decisions', 'external_sales', 'work_orders', 'checkins', 'vehicle_customers', 'camera_log'];
 // Each branch gets its own sandbox: an in-memory database where every table name is a TEMP VIEW over the real
 // (attached) database already filtered to that branch — the model cannot forget the branch filter.
 // Group users additionally get all_<table> views across every branch. Writes, PRAGMA, ATTACH and secret tables are denied.
@@ -153,6 +154,8 @@ function toolset(ctx, agent, depth) {
       run: (a) => expectedCash(D(a.date, T), B) },
     { name: 'camera_reconciliation', description: 'مطابقة سيارات الكاميرا مع الفواتير ليوم: داخل الخدمة، بدون زيارة، خرجت بدون فاتورة، معلّق للمراجعة.', parameters: P({ date: DATE }),
       run: (a) => cameraReconciliation(D(a.date, T), B) },
+    { name: 'gate_report', description: 'تقرير البوابة والاستقبال لفترة: السيارات الداخلة والخارجة، الجدد والعائدون ونسبتهم، من غادر بدون خدمة، متوسط وقت الانتظار، ساعات الذروة، مصادر الزبائن، متوسط إنفاق الزبون، التسجيل على التابلت، فرص البيع بين الأقسام، والفروقات بين الخدمة والفاتورة (للمراجعة — لا تصفها بمخالفة قبل أن يراجعها الموظف).', parameters: P({ from: DATE, to: DATE }, ['from', 'to']),
+      run: (a) => gateReport(B, D(a.from, addDays(T, -6)), D(a.to, T)) },
     { name: 'anomalies', description: 'العمليات غير الطبيعية لفترة: إلغاءات، خصومات عالية، عمليات خارج الدوام.', parameters: P({ from: DATE, to: DATE }, ['from', 'to']),
       run: (a) => anomalies(...ts(D(a.from, addDays(T, -6)), D(a.to, T)), B) },
     { name: 'discount_by_user', description: 'الخصومات لكل موظف لفترة (العدد والقيمة والنسبة).', parameters: P({ from: DATE, to: DATE }, ['from', 'to']),

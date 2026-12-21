@@ -4,7 +4,7 @@ export const state = { user: null, meta: null };
 // ---------- API ----------
 // Offline branch mode: a few reads are kept on the device (so the app opens without internet) and two writes can wait
 // in a queue on the device — car entry and counter sales — then sync with a unique op_id (never duplicated on the server).
-const CACHE_GET = [/^\/auth\/me$/, /^\/meta$/, /^\/pos\/catalog$/, /^\/visits\/open$/, /^\/services$/, /^\/sub-plans$/];
+const CACHE_GET = [/^\/auth\/me$/, /^\/meta$/, /^\/pos\/catalog$/, /^\/visits\/open$/, /^\/frontdesk$/, /^\/services$/, /^\/sub-plans$/];
 const QUEUE_OPS = { 'POST /visits': 'visit', 'POST /pos/sale': 'pos_sale' };
 const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2));
@@ -80,7 +80,7 @@ export async function api(path, { method = 'GET', body, raw } = {}) {
   let data = null;
   try { data = await res.json(); } catch {}
   if (res.status === 401 && !path.startsWith('/auth/')) { location.hash = '#/login'; throw new Error(data?.error || 'يرجى تسجيل الدخول'); }
-  if (!res.ok) throw new Error(data?.error || `خطأ ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data?.error || `خطأ ${res.status}`), { status: res.status, details: data?.details });
   if (offline.on) offline.set(false);
   if (method === 'GET' && CACHE_GET.some((re) => re.test(cleanPath))) LS.set('rs-cache:' + br + ':' + path, data);
   return data;

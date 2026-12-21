@@ -17,6 +17,7 @@ CREATE INDEX IF NOT EXISTS ix_wh_pending ON webhook_deliveries(status, next_at);
 `);
 
 export const EVENTS = {
+  'work_order.opened': 'فتح أمر عمل', 'checkin.done': 'زبون سجّل نفسه على التابلت',
   'invoice.issued': 'إصدار فاتورة', 'invoice.voided': 'إلغاء فاتورة', 'visit.opened': 'دخول سيارة', 'appointment.created': 'حجز موعد جديد',
   'feedback.received': 'تقييم عميل', 'inspection.decided': 'قرار العميل على توصية فحص', 'ping': 'اختبار',
 };

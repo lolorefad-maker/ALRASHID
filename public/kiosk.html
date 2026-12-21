@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#0A0906">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>تسجيل الدخول — الراشد</title>
+<link rel="icon" href="/icons/logo.png">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #0A0906; --panel: #15130D; --panel-2: #1E1B12; --line: #342E1C; --ink: #F7F2E4; --muted: #A89F86; --gold: #D9B24A; --gold-hi: #F2D27A; --gold-ink: #1A1405; --bad: #FF8A7A; --r: 20px; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); font-family: 'IBM Plex Sans Arabic', Tahoma, system-ui, sans-serif; user-select: none; -webkit-user-select: none; overscroll-behavior: none; touch-action: manipulation; }
+  body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+  button, input { font: inherit; color: inherit; } button { cursor: pointer; border: 0; background: none; }
+  button:focus-visible, input:focus-visible { outline: 3px solid var(--gold-hi); outline-offset: 2px; }
+  header { display: flex; align-items: center; gap: 16px; padding: max(16px, env(safe-area-inset-top)) 28px 14px; border-bottom: 1px solid var(--line); }
+  header img { width: 56px; height: 56px; object-fit: contain; border-radius: 12px; } header b { font-size: 21px; display: block; } header span { color: var(--muted); font-size: 15px; }
+  #clock { margin-inline-start: auto; font-size: 26px; font-weight: 600; color: var(--gold-hi); font-variant-numeric: tabular-nums; }
+  main { overflow: auto; padding: 24px 28px; scrollbar-width: none; } main::-webkit-scrollbar { display: none; }
+  footer { display: flex; align-items: center; gap: 20px; padding: 12px 28px max(14px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; min-height: 40px; }
+  h1 { margin: 0 0 6px; font-size: clamp(26px, 4vw, 40px); font-weight: 700; text-wrap: balance; } .lead { margin: 0 0 22px; color: var(--muted); font-size: clamp(16px, 2vw, 20px); }
+  .cars { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 18px; }
+  .car { text-align: start; background: var(--panel); border: 2px solid var(--line); border-radius: var(--r); overflow: hidden; display: flex; flex-direction: column; padding: 0; transition: border-color .15s, transform .1s; }
+  .car:active { transform: scale(.98); border-color: var(--gold); } .car.fresh { border-color: var(--gold); animation: glow 1.4s ease-out 2; }
+  @keyframes glow { 50% { box-shadow: 0 0 0 7px rgba(217, 178, 74, .22); } }
+  .pic { aspect-ratio: 16 / 10; background: radial-gradient(120% 90% at 50% 20%, #2B2616, #100E09 75%); display: grid; place-items: center; overflow: hidden; } .pic img { width: 100%; height: 100%; object-fit: cover; display: block; } .pic svg { width: 74%; }
+  .info { padding: 14px 16px 16px; display: grid; gap: 8px; } .info b { font-size: 20px; } .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .plate { direction: ltr; background: #F8F6EF; color: #15130D; border-radius: 8px; padding: 2px 12px; font-weight: 700; font-size: 20px; letter-spacing: 1px; font-variant-numeric: tabular-nums; } .sub { color: var(--muted); font-size: 15px; }
+  .empty { text-align: center; padding: 8vh 0 4vh; } .empty svg { width: min(300px, 50vw); opacity: .8; }
+  a.btn { text-decoration: none; }
+  .btn { min-height: 64px; padding: 0 28px; border-radius: 16px; font-weight: 600; font-size: 20px; background: var(--panel-2); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+  .btn.gold { background: linear-gradient(160deg, var(--gold-hi), var(--gold)); color: var(--gold-ink); border-color: transparent; } .btn:disabled { opacity: .38; } .btn:active:not(:disabled) { filter: brightness(1.12); } .btn.wide { width: 100%; } .btn.big { min-height: 84px; font-size: 26px; }
+  .split { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(330px, 1.15fr); gap: 28px; max-width: 1080px; margin: 0 auto; align-items: start; }
+  .side { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+  .field { background: var(--panel); border: 2px solid var(--line); border-radius: 16px; min-height: 76px; display: flex; align-items: center; justify-content: center; font-size: 38px; font-weight: 600; direction: ltr; letter-spacing: 3px; font-variant-numeric: tabular-nums; width: 100%; }
+  .field.on { border-color: var(--gold); } .field i { width: 3px; height: 38px; background: var(--gold); margin: 0 3px; animation: blink 1s steps(2) infinite; } @keyframes blink { 50% { opacity: 0; } } .field .ph { color: #5C5542; }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; direction: ltr; } .pad button { min-height: clamp(62px, 9.4vh, 86px); border-radius: 16px; background: var(--panel-2); border: 1px solid var(--line); font-size: 32px; font-weight: 600; } .pad button:active { background: var(--gold); color: var(--gold-ink); } .pad .k { font-size: 20px; color: var(--muted); }
+  .err { color: var(--bad); min-height: 26px; font-size: 17px; text-align: center; margin: 8px 0 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; } .chip { min-height: 54px; padding: 0 20px; border-radius: 99px; background: var(--panel-2); border: 1.5px solid var(--line); font-size: 18px; font-weight: 500; } .chip.on { background: var(--gold); border-color: var(--gold); color: var(--gold-ink); font-weight: 600; }
+  .form { max-width: 860px; margin: 0 auto; display: grid; gap: 22px; } .form h2 { margin: 0 0 10px; font-size: 19px; font-weight: 600; } .form h2 small { color: var(--muted); font-weight: 400; font-size: 15px; }
+  .text { width: 100%; min-height: 62px; border-radius: 16px; background: var(--panel); border: 2px solid var(--line); padding: 0 20px; font-size: 21px; user-select: text; -webkit-user-select: text; } .text::placeholder { color: #6F674F; }
+  .agree { display: flex; align-items: center; gap: 16px; width: 100%; text-align: start; background: var(--panel); border: 1.5px solid var(--line); border-radius: 16px; padding: 14px 18px; min-height: 68px; font-size: 18px; } .agree + .agree { margin-top: 10px; } .agree .box { width: 34px; height: 34px; border-radius: 10px; border: 2px solid var(--muted); flex: none; display: grid; place-items: center; } .agree[aria-checked=true] { border-color: var(--gold); } .agree[aria-checked=true] .box { background: var(--gold); border-color: var(--gold); } .agree .box svg { width: 22px; opacity: 0; } .agree[aria-checked=true] .box svg { opacity: 1; }
+  .center { max-width: 620px; margin: 3vh auto 0; text-align: center; display: grid; gap: 18px; justify-items: center; } .tick { width: 128px; height: 128px; border-radius: 50%; background: linear-gradient(160deg, var(--gold-hi), var(--gold)); display: grid; place-items: center; animation: pop .35s ease-out; } .tick svg { width: 68px; } @keyframes pop { from { transform: scale(.6); opacity: 0; } }
+  .bar { height: 4px; background: var(--line); border-radius: 9px; overflow: hidden; width: 220px; } .bar i { display: block; height: 100%; background: var(--gold); animation: shrink 7s linear forwards; transform-origin: right; } @keyframes shrink { to { transform: scaleX(0); } }
+  #idle { position: fixed; inset: 0; background: rgba(5, 4, 2, .88); display: grid; place-items: center; text-align: center; z-index: 9; } #idle[hidden], #net[hidden] { display: none; } #idle p { font-size: 28px; font-weight: 600; margin: 0 0 20px; }
+  #net { background: #3A1611; color: #FFD9D2; text-align: center; padding: 10px; font-size: 17px; position: fixed; inset-inline: 0; top: 0; z-index: 8; }
+  .two { display: grid; grid-template-columns: 1fr 1.7fr; gap: 12px; direction: ltr; }
+  @media (max-width: 760px) { header { padding-inline: 18px; } main { padding: 18px; } footer { padding-inline: 18px; } header b { font-size: 18px; } .split { grid-template-columns: 1fr; gap: 16px; } .split .side .pic { aspect-ratio: 16 / 7; } .split:has(.pad) .side .pic { display: none; } .split:has(.pad) .side .info { grid-template-columns: 1fr auto; padding: 10px 14px; } .split:has(.pad) .side .btn { grid-column: 1 / -1; min-height: 44px !important; } .pad { gap: 8px; margin: 10px 0; } .pad button { min-height: 52px; font-size: 26px; } .field { min-height: 60px; font-size: 32px; } .btn.big { min-height: 62px; } footer .btn { min-height: 48px; font-size: 17px; } .cars { grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr)); gap: 12px; } .info b { font-size: 17px; } .plate { font-size: 17px; } .btn.big { font-size: 21px; } }
+  @media (max-height: 640px) and (min-width: 761px) { .pad button { min-height: 52px; } .field { min-height: 60px; } main { padding-block: 14px; } h1 { font-size: 26px; } .lead { margin-bottom: 12px; } }
+  @media (prefers-reduced-motion: reduce) { * { animation-duration: .01s !important; } .bar i { animation-duration: 7s !important; } }
+</style>
+</head>
+<body>
+<header><img src="/icons/logo.png" alt=""><div><b id="branch">الراشد</b><span id="title">تسجيل دخول السيارات</span></div><div id="clock"></div></header>
+<main id="app"></main>
+<footer id="foot"></footer>
+<div id="idle" hidden><div><p>هل ما زلت هنا؟</p><button class="btn gold big" id="stay">نعم، أكمل التسجيل <span id="left"></span></button></div></div>
+<div id="net" hidden>الاتصال مقطوع — توجّه لموظف الاستقبال من فضلك</div>
+<script type="module" src="/js/kiosk.js"></script>
+</body>
+</html>

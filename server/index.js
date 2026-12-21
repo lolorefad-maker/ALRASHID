@@ -39,13 +39,16 @@ import retentionRoutes from './modules/retention.js';
 import contentRoutes from './modules/content.js';
 import inspectionRoutes from './modules/inspections.js';
 import opsRoutes from './modules/ops.js';
+import supplierInvoiceRoutes from './modules/supplier-invoices.js';
+import frontdeskRoutes from './modules/frontdesk.js';
+import { attachLive, changed } from './core/live.js';
 import { startScheduler } from './lib/scheduler.js';
 
 bootstrap();
 
 const router = new Router();
 [authRoutes, coreRoutes, customerRoutes, visitRoutes, invoiceRoutes, inventoryRoutes, financeRoutes, hrRoutes,
-  cameraRoutes, aiRoutes, einvoiceRoutes, adminRoutes, publicApiRoutes, dashboardRoutes, branchRoutes, productRoutes, accountingRoutes, posRoutes, linkedRoutes, process.env.DISABLE_BUILDER === '1' ? () => {} : builderRoutes, messageRoutes, appointmentRoutes, loyaltyRoutes, displayRoutes, offlineRoutes, growthRoutes, retentionRoutes, contentRoutes, inspectionRoutes, opsRoutes].forEach((r) => r(router));
+  cameraRoutes, aiRoutes, einvoiceRoutes, adminRoutes, publicApiRoutes, dashboardRoutes, branchRoutes, productRoutes, accountingRoutes, posRoutes, linkedRoutes, process.env.DISABLE_BUILDER === '1' ? () => {} : builderRoutes, messageRoutes, appointmentRoutes, loyaltyRoutes, displayRoutes, offlineRoutes, growthRoutes, retentionRoutes, contentRoutes, inspectionRoutes, opsRoutes, frontdeskRoutes, supplierInvoiceRoutes].forEach((r) => r(router));
 
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const MIME = {
@@ -67,6 +70,7 @@ function serveStatic(req, res, pathname) {
   if (/^\/r\/[\w-]{20,}$/.test(rel)) rel = '/receipt.html';
   else if (rel === '/book' || rel.startsWith('/book/')) rel = '/book.html';
   else if (rel === '/screen') rel = '/screen.html';
+  else if (rel === '/kiosk' || rel === '/join') rel = '/kiosk.html'; // the customers' check-in tablet
   else if (/^\/t\/[\w-]{20,}$/.test(rel)) rel = '/track.html';
   else if (/^\/me\/[\w-]{20,}$/.test(rel)) rel = '/portal.html';
   else if (/^\/stop\/[\w-]{20,}$/.test(rel)) rel = '/stop.html';
@@ -156,6 +160,8 @@ async function handle(req, res) {
       if (res.headersSent) return;
     }
     send(res, 200, result === undefined ? { ok: true } : result, SECURITY_HEADERS);
+    // anything that moves a car (camera, tablet, job card, invoice) refreshes every open screen of the branch
+    if (req.method !== 'GET' && req.method !== 'HEAD' && ctx.branch && /^\/api\/(visits|invoices|cameras|frontdesk|public\/kiosk|offline|appointments|v1\/visits)/.test(pathname)) changed(ctx.branch);
   } catch (e) {
     const status = e.status || 500;
     if (status >= 500) console.error('[error]', req.method, pathname, e);
@@ -163,6 +169,7 @@ async function handle(req, res) {
   }
 }
 
+attachLive(server, clientIp);
 const PORT = Number(process.env.PORT || 4100);
 server.listen(PORT, () => {
   console.log(`\n  Al-Rashed OS  ▸  http://localhost:${PORT}\n`);

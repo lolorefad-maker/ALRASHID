@@ -147,7 +147,7 @@ export default (r) => {
     const mine = (l) => !deptLimited(ctx.user) || canDept(ctx.user, l.dept);
     rows.forEach((p) => (p.lines = lines.filter((l) => l.purchase_id === p.id && mine(l))));
     // a department sees only the orders (and the lines of them) for its own items; totals of other departments are not shown
-    return deptLimited(ctx.user) ? rows.filter((p) => p.lines.length).map((p) => ({ ...p, total: Math.round(p.lines.reduce((a, l) => a + l.qty * l.unit_cost, 0) * 1000) / 1000 })) : rows;
+    return deptLimited(ctx.user) ? rows.filter((p) => p.lines.length).map((p) => ({ ...p, tax: null, total: Math.round(p.lines.reduce((a, l) => a + l.qty * l.unit_cost, 0) * 1000) / 1000 })) : rows;
   });
 
   r.post('/api/purchases', perm('purchases.manage'), (ctx) => {

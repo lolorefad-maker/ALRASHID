@@ -5,6 +5,7 @@
 // Results live on the camera event (camera_events.vehicle.mmr) so reception and the job card can show them.
 import { one, all, run, nowLocal, getSetting } from '../core/db.js';
 import { identifyVehicleVision, llmAvailable } from './llm.js';
+import { changed } from '../core/live.js';
 
 const parse = (s) => { try { return JSON.parse(s || 'null') || {}; } catch { return {}; } };
 const save = (id, vehicle) => run('UPDATE camera_events SET vehicle = ? WHERE id = ?', [JSON.stringify(vehicle), id]);
@@ -46,6 +47,7 @@ export async function identifyCameraEvent({ id, plate, branch, image, zone = 'ga
     // 1) known car: exact, free
     const known = knownVehicle(plate, branch);
     if (known) { save(id, { ...veh, mmr: { ...known, at: nowLocal() } }); return known; }
+    if (veh.mmr?.make) return veh.mmr; // the camera itself recognised the car
     // 2) already identified recently (same car seen again): reuse, no second AI call
     const recent = aiSuggestion(plate, branch);
     if (recent && recent.confidence >= 0.5) { const { event_id, image_url, ...m } = recent; save(id, { ...veh, mmr: m }); return m; }
@@ -59,6 +61,7 @@ export async function identifyCameraEvent({ id, plate, branch, image, zone = 'ga
     const { model_used, ...rest } = r;
     const mmr = { ...rest, source: 'ai', at: nowLocal() };
     if (one('SELECT id FROM camera_events WHERE id = ?', [id])) save(id, { ...parse(one('SELECT vehicle FROM camera_events WHERE id = ?', [id]).vehicle), mmr });
+    changed(branch); // the screens show the make as soon as it is known
     return mmr;
   } catch (e) {
     console.warn('[vehicle-id]', e.message);

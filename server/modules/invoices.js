@@ -1,3 +1,5 @@
+import { woNumber } from '../lib/workorders.js';
+import { vehicleSuggestion } from '../lib/vehicle-id.js';
 import { staysForVisit } from '../lib/stations.js';
 import { loyaltyOnIssue, loyaltyOnVoid, releaseLine, releaseInvoice, activeSubscription, pointsBalance } from './loyalty.js';
 import { notifyReceipt, maybeCarReady } from '../lib/messaging.js';
@@ -41,6 +43,10 @@ export function getInvoice(id, user) {
   for (const l of inv.lines) l.returned = round3(inv.returns.filter((r) => r.line_id === l.id).reduce((a, r) => a + r.qty, 0));
   inv.amendments = all('SELECT a.id, a.reason, a.total_before, a.total_after, a.lines, a.created_at, u.name user_name FROM invoice_amendments a LEFT JOIN users u ON u.id = a.user_id WHERE a.invoice_id = ? ORDER BY a.id', [id]).map((x) => ({ ...x, lines: parseJSON(x.lines, []) }));
   inv.balance = round3(inv.total - inv.paid);
+  const wo = inv.visit_id ? one('SELECT id, confirmed FROM work_orders WHERE visit_id = ?', [inv.visit_id]) : null;
+  Object.assign(inv, { work_order: woNumber(wo?.id), work_order_confirmed: wo ? !!wo.confirmed : null, checkin: inv.visit_id && !(user && deptLimited(user)) ? one('SELECT status, phone, name FROM checkins WHERE visit_id = ?', [inv.visit_id]) || null : null });
+  if (inv.replaces_id) inv.replaces = one('SELECT id, number, total FROM invoices WHERE id = ?', [inv.replaces_id]);
+  inv.replaced_by = one('SELECT id, number, status FROM invoices WHERE replaces_id = ?', [id]) || null;
   inv.stays = inv.visit_id ? staysForVisit(inv.visit_id) : [];
   inv.subscription = inv.status === 'draft' && inv.plate ? activeSubscription(inv.branch_id, inv.plate, 'wash') : null;
   inv.sub_lines = all('SELECT line_id FROM sub_uses WHERE invoice_id = ?', [id]).map((x) => x.line_id);
@@ -109,6 +115,7 @@ export function buildLine(entry, dept, groupId, branchId) {
   } else if (entry.kind === 'item') {
     const it = one('SELECT * FROM items WHERE id = ? AND branch_id = ?', [entry.item_id, branchId]);
     if (!it) throw bad('الصنف غير موجود');
+    if (!(it.price > 0) && it.category !== 'consumable' && (entry.unit_price == null || entry.unit_price === '')) throw bad(`«${it.name}» بدون سعر بيع — حدد سعره من المخزون ← الأسعار، أو اكتب السعر على البند`);
     Object.assign(base, {
       item_id: it.id, description: str(entry.description, 200) || it.name,
       unit_price: entry.unit_price != null && entry.unit_price !== '' ? round3(num(entry.unit_price)) : it.price, unit_cost: it.cost,
@@ -203,24 +210,83 @@ export function issueInvoice(id, b, ctx) {
   return inv;
 }
 
+/** cancel an issued invoice: stock back, money back, points back — the document itself is never deleted */
+export function voidInvoice(id, reason, ctx) {
+  if (!reason || reason.length < 5) throw bad('يجب كتابة سبب واضح للإلغاء');
+  ownRow('invoices', id, ctx);
+  const before = getInvoice(id);
+  if (before.status !== 'issued') throw bad('يمكن إلغاء الفواتير الصادرة فقط');
+  if (before.returns.length) throw bad('على الفاتورة مرتجعات جزئية — أرجع باقي القطع من زر الإرجاع بدل إلغاء الفاتورة كاملة');
+  tx(() => {
+    for (const l of before.lines) {
+      if (l.item_id) moveStock({ item_id: l.item_id, type: 'return', qty: l.qty, unit_cost: l.unit_cost, ref_type: 'invoice_void', ref_id: id, user_id: ctx.user.id });
+      for (const c of l.consumables) moveStock({ item_id: c.item_id, type: 'return', qty: c.qty, unit_cost: c.unit_cost, ref_type: 'invoice_void', ref_id: id, user_id: ctx.user.id });
+    }
+    if (before.paid > 0)
+      insert('payments', { branch_id: before.branch_id, kind: 'refund', invoice_id: id, customer_id: before.customer_id, amount: -before.paid, method: before.payments[0]?.method || 'cash', user_id: ctx.user.id, note: 'استرداد بسبب إلغاء الفاتورة' });
+    run(`UPDATE invoices SET status='void', void_reason=?, voided_by=?, voided_at=?, paid=0 WHERE id=?`, [reason, ctx.user.id, nowLocal(), id]);
+    loyaltyOnVoid(id, ctx.user.id);
+    promoOnVoid(id);
+  });
+  audit(ctx, 'void', 'invoice', id, {
+    summary: `إلغاء الفاتورة ${before.number} بقيمة ${before.total} د.أ`, reason,
+    before: { number: before.number, total: before.total, lines: before.lines.map((l) => [l.description, l.qty, l.line_total]) },
+  });
+  return before;
+}
+
+/**
+ * Edit everything on an issued invoice (price, quantity, remove a line, customer…): the law does not allow changing a numbered
+ * document, so the old one is cancelled and an identical DRAFT opens in its place, ready to edit and issue again.
+ */
+export function reviseInvoice(id, reason, ctx) {
+  ownRow('invoices', id, ctx);
+  if (one('SELECT 1 FROM sub_uses WHERE invoice_id = ?', [id])) throw bad('هذه الفاتورة فيها غسلة من الاشتراك — لا يمكن تعديلها بالكامل، استخدم إضافة بند أو الإلغاء');
+  const newId = tx(() => {
+    const before = voidInvoice(id, reason, ctx);
+    const nid = insert('invoices', { branch_id: before.branch_id, visit_id: before.visit_id, customer_id: before.customer_id, vehicle_id: before.vehicle_id, status: 'draft', payment_method: before.payment_method,
+      discount: before.discount, notes: before.notes, created_by: ctx.user.id, replaces_id: id });
+    for (const l of all('SELECT * FROM invoice_lines WHERE invoice_id = ? ORDER BY id', [id])) {
+      const { id: oldLine, created_at, ...copy } = l;
+      const lid = insert('invoice_lines', { ...copy, invoice_id: nid });
+      for (const c of all('SELECT item_id, qty, unit_cost FROM line_consumables WHERE line_id = ?', [oldLine])) insert('line_consumables', { ...c, line_id: lid });
+    }
+    if (before.visit_id) {
+      run(`UPDATE visits SET status = 'open' WHERE id = ? AND exited_at IS NULL`, [before.visit_id]);
+      run('UPDATE work_orders SET invoice_id = ? WHERE visit_id = ?', [nid, before.visit_id]);
+    }
+    recalc(nid);
+    audit(ctx, 'revise', 'invoice', nid, { summary: `فتح الفاتورة ${before.number} للتعديل: أُلغيت وفُتحت مسودة بديلة #${nid}`, reason });
+    return nid;
+  });
+  const old = one('SELECT number, total, branch_id FROM invoices WHERE id = ?', [id]);
+  emit('invoice.voided', { id, number: old.number, total: old.total, reason, replaced_by: newId }, old.branch_id);
+  return { ...getInvoice(newId, ctx.user), replaces: { id, number: old.number, total: old.total } };
+}
+
 export default (r) => {
   r.get('/api/invoices', perm('invoices.view_all', 'finance.view'), (ctx) => {
     const { fromTs, toTs } = dateRange(ctx.query, 30);
     const where = [`i.branch_id = :b`, `COALESCE(i.issued_at, i.created_at) BETWEEN :fromTs AND :toTs`];
     const p = { fromTs, toTs, b: ctx.branch };
     if (ctx.query.status) { where.push('i.status = :status'); p.status = ctx.query.status; } else where.push(`i.status != 'draft'`);
+    if (ctx.query.source === 'camera') where.push(`vi.source IN ('camera','kiosk')`);
     if (ctx.query.method) { where.push('i.payment_method = :method'); p.method = ctx.query.method; }
     if (ctx.query.unpaid) where.push(`i.status='issued' AND i.total - i.paid > 0.0005`);
     if (ctx.query.dept) { where.push('EXISTS (SELECT 1 FROM invoice_lines l WHERE l.invoice_id = i.id AND l.dept = :dept)'); p.dept = ctx.query.dept; }
     if (ctx.query.q) { where.push('(i.number LIKE :q OR v.plate LIKE :q OR c.name LIKE :q OR c.phone LIKE :q)'); p.q = `%${ctx.query.q}%`; }
     const rows = all(
       `SELECT i.id, i.number, i.status, i.payment_method, i.total, i.paid, i.discount, i.tax, ${can(ctx.user, 'costs.view') ? 'i.cost_total,' : ''}
-              i.issued_at, i.created_at, i.einv_status, v.plate, c.name customer_name, u.name issued_by_name,
+              i.issued_at, i.created_at, i.einv_status, i.visit_id, v.plate, v.make, v.model, v.color, vi.source visit_source, vi.entered_at, vi.exited_at, wo.id work_order_id, wo.confirmed,
+              (SELECT e.image_url FROM camera_events e WHERE e.id = vi.camera_event_id) image_url, (SELECT COUNT(*) FROM invoice_lines l WHERE l.invoice_id = i.id) n_lines, c.name customer_name, u.name issued_by_name,
               (SELECT group_concat(DISTINCT l.dept) FROM invoice_lines l WHERE l.invoice_id = i.id) depts
        FROM invoices i LEFT JOIN vehicles v ON v.id = i.vehicle_id LEFT JOIN customers c ON c.id = i.customer_id
+       LEFT JOIN visits vi ON vi.id = i.visit_id LEFT JOIN work_orders wo ON wo.visit_id = i.visit_id
        LEFT JOIN users u ON u.id = i.issued_by WHERE ${where.join(' AND ')} ORDER BY COALESCE(i.issued_at, i.created_at) DESC LIMIT 1000`,
       p
     );
+    // what the camera recognised, until reception confirms the car
+    if (ctx.query.source === 'camera') for (const x of rows.slice(0, 60)) if (!x.make && x.plate) { const s = vehicleSuggestion(x.plate, ctx.branch); if (s?.make) Object.assign(x, { make: s.make, model: s.model, color: x.color || s.color }); }
     return rows;
   });
 
@@ -415,31 +481,13 @@ export default (r) => {
 
   // ---- void issued invoice (never hard-deleted) ----
   r.post('/api/invoices/:id/void', perm('invoices.void'), (ctx) => {
-    const id = Number(ctx.params.id);
-    const reason = str(ctx.body.reason, 500);
-    if (!reason || reason.length < 5) throw bad('يجب كتابة سبب واضح للإلغاء');
-    ownRow('invoices', id, ctx);
-    const before = getInvoice(id);
-    if (before.status !== 'issued') throw bad('يمكن إلغاء الفواتير الصادرة فقط');
-    if (before.returns.length) throw bad('على الفاتورة مرتجعات جزئية — أرجع باقي القطع من زر الإرجاع بدل إلغاء الفاتورة كاملة');
-    tx(() => {
-      for (const l of before.lines) {
-        if (l.item_id) moveStock({ item_id: l.item_id, type: 'return', qty: l.qty, unit_cost: l.unit_cost, ref_type: 'invoice_void', ref_id: id, user_id: ctx.user.id });
-        for (const c of l.consumables) moveStock({ item_id: c.item_id, type: 'return', qty: c.qty, unit_cost: c.unit_cost, ref_type: 'invoice_void', ref_id: id, user_id: ctx.user.id });
-      }
-      if (before.paid > 0)
-        insert('payments', { branch_id: before.branch_id, kind: 'refund', invoice_id: id, customer_id: before.customer_id, amount: -before.paid, method: before.payments[0]?.method || 'cash', user_id: ctx.user.id, note: 'استرداد بسبب إلغاء الفاتورة' });
-      run(`UPDATE invoices SET status='void', void_reason=?, voided_by=?, voided_at=?, paid=0 WHERE id=?`, [reason, ctx.user.id, nowLocal(), id]);
-      loyaltyOnVoid(id, ctx.user.id);
-      promoOnVoid(id);
-    });
+    const id = Number(ctx.params.id), reason = str(ctx.body.reason, 500);
+    const before = voidInvoice(id, reason, ctx);
     emit('invoice.voided', { id, number: before.number, total: before.total, reason }, before.branch_id);
-    audit(ctx, 'void', 'invoice', id, {
-      summary: `إلغاء الفاتورة ${before.number} بقيمة ${before.total} د.أ`, reason,
-      before: { number: before.number, total: before.total, lines: before.lines.map((l) => [l.description, l.qty, l.line_total]) },
-    });
     return getInvoice(id, ctx.user);
   });
+  // ---- full edit of an issued invoice: cancel + identical draft to change and issue again ----
+  r.post('/api/invoices/:id/revise', perm('invoices.void'), (ctx) => reviseInvoice(Number(ctx.params.id), str(ctx.body.reason, 500), ctx));
 
   // ---- partial return of products from a paid invoice (one reversing entry per return, stock back, refund) ----
   r.post('/api/invoices/:id/return', perm('invoices.void'), (ctx) => {

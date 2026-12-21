@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>ملصق كود الزبائن — الراشد</title><link rel="icon" href="/icons/logo.png">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  @page { size: A4 portrait; margin: 0; }
+  * { box-sizing: border-box; } body { margin: 0; background: #2a2720; font-family: 'IBM Plex Sans Arabic', Tahoma, sans-serif; display: grid; justify-items: center; gap: 16px; padding: 16px; }
+  .sheet { width: min(100%, 210mm); aspect-ratio: 210 / 297; background: #0A0906; color: #F7F2E4; display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; padding: 7% 8%; container-type: inline-size; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  img { width: 20cqw; border-radius: 3cqw; } h1 { margin: 0; font-size: 8cqw; line-height: 1.25; color: #F2D27A; text-wrap: balance; } p { margin: 1.5cqw 0 0; font-size: 3.6cqw; color: #CFC6AC; }
+  #qr { background: #fff; border-radius: 4cqw; padding: 2cqw; width: 52cqw; line-height: 0; } #qr svg { width: 100%; height: auto; display: block; }
+  ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 3cqw; width: 100%; font-size: 3.3cqw; font-weight: 600; } li b { display: block; font-size: 6cqw; color: #D9B24A; }
+  button { font: 600 18px 'IBM Plex Sans Arabic', Tahoma, sans-serif; padding: 14px 34px; border: 0; border-radius: 12px; background: #D9B24A; color: #1A1405; cursor: pointer; }
+  @media print { body { padding: 0; background: none; display: block; } .sheet { width: 210mm; height: 296mm; aspect-ratio: auto; } button { display: none; } }
+</style>
+</head>
+<body>
+<button onclick="print()">طباعة الملصق</button>
+<div class="sheet"><img src="/icons/logo.png" alt="الراشد"><div><h1>سجّل سيارتك واجمع نقاطك</h1><p id="pts"></p></div><div id="qr"></div>
+  <ol><li><b>1</b>صوّر الكود بهاتفك</li><li><b>2</b>اختر سيارتك</li><li><b>3</b>اكتب رقمك وانضم</li></ol></div>
+<script src="/vendor/qrcode.js"></script>
+<script>
+  const key = location.hash.slice(1), box = document.getElementById('qr');
+  if (/^kio_[\w-]{20,}$/.test(key)) {
+    const c = qrcode(0, 'M'); c.addData(location.origin + '/join#' + key); c.make(); box.innerHTML = c.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+    fetch('/api/public/kiosk/state', { headers: { 'X-Kiosk-Key': key }, credentials: 'omit' }).then((r) => r.json()).then((d) => { const l = d.loyalty; if (l) document.getElementById('pts').textContent = `${l.per_jod === 1 ? 'نقطة' : l.per_jod === 2 ? 'نقطتان' : l.per_jod + ' نقاط'} عن كل دينار، وكل ${l.min} نقطة خصم ${(l.min * l.value).toFixed(2)} د.أ`; }).catch(() => {});
+  } else box.outerHTML = '<p>افتح الملصق من النظام: الاستقبال ← كود QR للزبائن</p>';
+</script>
+</body>
+</html>

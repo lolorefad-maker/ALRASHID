@@ -1,4 +1,5 @@
-import { api, html, icon, $, on, plate, money, deptChip, state, can, table, bindRows, fdt, PAY, qs, setQs, today, addDays, rangePicker, bindRange, debounce, download } from '../lib.js';
+import { api, html, icon, $, on, plate, money, deptChip, state, can, table, bindRows, fdt, PAY, qs, setQs, today, addDays, rangePicker, bindRange, debounce, download, ftime, empty } from '../lib.js';
+import { onLive } from '../live.js';
 
 export default async function (el, _, { setSub }) {
   const q = qs();
@@ -6,7 +7,7 @@ export default async function (el, _, { setSub }) {
   async function load() {
     setQs(f);
     const params = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
-    const rows = await api('/invoices?' + params);
+    const [rows, cams] = await Promise.all([api('/invoices?' + params), api(`/invoices?status=draft&source=camera&from=${addDays(today(), -3)}&to=${today()}`)]);
     const issued = rows.filter((r) => r.status === 'issued');
     const total = issued.reduce((a, r) => a + r.total, 0);
     const unpaid = issued.reduce((a, r) => a + (r.total - r.paid), 0);
@@ -28,6 +29,10 @@ export default async function (el, _, { setSub }) {
         <div class="card kpi"><div class="lbl">غير مسدد (ذمم)</div><div class="val c-warn">${money(unpaid)}<small>د.أ</small></div></div>
         <div class="card kpi"><div class="lbl">ملغاة</div><div class="val ${rows.some((r) => r.status === 'void') ? 'c-bad' : ''}">${rows.filter((r) => r.status === 'void').length}</div></div>
       </div>
+      <div class="card mb"><div class="card-h"><h3>${icon('camera', 'sm')} سيارات الكاميرا — فواتير مفتوحة</h3><span class="badge">${cams.length}</span><span class="grow"></span><span class="xs muted">كل سيارة تدخل تفتح فاتورتها هنا تلقائياً</span></div>
+        <div class="card-b">${cams.length ? html`<div class="cam-inv">${cams.slice(0, 40).map((r) => html`<a class="cam-i" href="#/job/${r.id}">${r.image_url ? html`<img src="${r.image_url}" alt="" loading="lazy">` : html`<span class="noimg">${icon('car')}</span>`}
+          <span class="col" style="gap:4px;min-width:0"><span>${plate(r.plate)}</span><b class="small"><bdi>${[r.make, r.model].filter(Boolean).join(' ') || 'سيارة'}</bdi></b><span class="xs muted">${r.customer_name || 'زبون غير محدد'} · ${ftime(r.entered_at || r.created_at)}${r.exited_at ? ' · غادرت' : ''}</span>
+          <span class="row" style="gap:6px"><b class="num small">${money(r.total, 3)}</b><span class="badge ${r.n_lines ? 'warn' : ''}">${r.n_lines ? `${r.n_lines} بند` : 'بدون خدمات بعد'}</span></span></span><span class="btn xs">${icon('edit', 'sm')} تعديل</span></a>`)}</div>` : empty('لا توجد سيارات بانتظار الفوترة', 'car')}</div></div>
       <div class="card">${table([
         { label: 'رقم الفاتورة', render: (r) => html`<b class="num">${r.number || 'مسودة #' + r.id}</b>` },
         { label: 'اللوحة', render: (r) => (r.plate ? plate(r.plate) : '—') },
@@ -37,6 +42,7 @@ export default async function (el, _, { setSub }) {
         { label: 'الدفع', render: (r) => html`<span class="badge">${PAY[r.payment_method]}</span>` },
         { label: 'الحالة', render: (r) => r.status === 'void' ? html`<span class="badge bad">ملغاة</span>` : r.status === 'draft' ? html`<span class="badge warn">مسودة</span>` : r.total - r.paid > 0.0005 ? html`<span class="badge warn">متبقي ${money(r.total - r.paid)}</span>` : html`<span class="badge good">مدفوعة</span>` },
         { label: 'الإجمالي', n: true, render: (r) => html`<b>${money(r.total, 3)}</b>` },
+        { label: '', render: (r) => r.status === 'void' ? '' : html`<a class="btn xs" href="#/job/${r.id}">${icon('edit', 'sm')} ${r.status === 'draft' || can('invoices.void') ? 'تعديل' : 'فتح'}</a>` },
       ], rows, { onRow: true, rowClass: (r) => (r.status === 'void' ? 'void' : '') })}</div>`);
     bindRows(el, rows, (r) => (location.hash = '#/job/' + r.id));
   }
@@ -45,4 +51,5 @@ export default async function (el, _, { setSub }) {
   on(el, 'input', 'input[data-f=q]', debounce((e) => { f.q = e.target.value; load().then(() => { const i = $('input[data-f=q]', el); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); }, 400));
   on(el, 'click', '[data-export]', () => download(`/api/export/invoices?from=${f.from}&to=${f.to}`));
   await load();
+  onLive(debounce((m) => { if (m?.t === 'changed' && el.isConnected && !el.contains(document.activeElement?.closest?.('input,select'))) load(); }, 400), el);
 }

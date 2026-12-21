@@ -32,7 +32,7 @@ export default async function (el, _, { setSub }) {
         { label: 'الكمية', n: true, render: (r) => html`<b class="${r.qty <= r.reorder_level ? 'c-bad' : ''}">${qty(r.qty)}</b> <span class="muted xs">${r.unit}</span>` },
         { label: 'حد الطلب', n: true, render: (r) => qty(r.reorder_level) },
         ...(can('costs.view') ? [{ label: 'التكلفة', n: true, render: (r) => money(r.cost, 3) }] : []),
-        { label: 'سعر البيع', n: true, render: (r) => (r.price ? money(r.price, 3) : html`<span class="faint">استهلاكي</span>`) },
+        { label: 'سعر البيع', n: true, render: (r) => (r.price ? money(r.price, 3) : r.category === 'consumable' ? html`<span class="faint">استهلاكي</span>` : html`<span class="badge warn">بدون سعر</span>`) },
         { label: 'كفالة', render: (r) => (r.warranty_months ? `${r.warranty_months} شهر` : '') },
         { label: '', render: (r) => (can('inventory.manage') && canDept(r.dept) ? html`<button class="btn xs" data-adjust="${r.id}">جرد / تسوية</button>` : '') },
       ], rows, { onRow: true })}</div>`);
@@ -60,11 +60,12 @@ export default async function (el, _, { setSub }) {
       const rows = await api('/purchases');
       setSub(`${rows.filter((r) => r.status === 'draft').length} بانتظار الاعتماد · ${rows.filter((r) => r.status === 'approved').length} بانتظار الاستلام`);
       const ST = { draft: ['warn', 'بانتظار الاعتماد'], approved: ['info', 'معتمد — بانتظار الاستلام'], received: ['good', 'مستلم'], cancelled: ['', 'ملغى'] };
-      el.innerHTML = String(html`${head}<div class="row mb"><span class="grow"></span>${can('purchases.manage') ? html`<button class="btn primary" data-new-po>${icon('plus')} طلب شراء</button>` : ''}</div>
+      el.innerHTML = String(html`${head}<div class="row mb"><span class="grow"></span>${can('purchases.manage') && can('purchases.approve') ? html`<button class="btn" data-import-po>${icon('upload')} استيراد فواتير مورد</button>` : ''}${can('purchases.manage') ? html`<button class="btn primary" data-new-po>${icon('plus')} طلب شراء</button>` : ''}</div>
         <div class="col">${rows.length ? rows.map((p) => html`<div class="card pad">
-          <div class="row wrap"><b>طلب #${p.id}</b><span class="badge ${ST[p.status][0]}">${ST[p.status][1]}</span>${p.source === 'ai' ? html`<span class="badge gold">${icon('spark', 'sm')} مقترح ذكي</span>` : ''}
+          <div class="row wrap"><b>${p.supplier_ref ? html`فاتورة مورد <span class="ltr">${p.supplier_ref}</span>` : `طلب #${p.id}`}</b><span class="badge ${ST[p.status][0]}">${ST[p.status][1]}</span>${p.source === 'ai' ? html`<span class="badge gold">${icon('spark', 'sm')} مقترح ذكي</span>` : ''}
             <span class="muted small">${p.supplier_name || 'بدون مورد'} · ${fdt(p.created_at)} · ${p.created_by_name || ''}</span><span class="grow"></span><b class="num">${money(p.total)} د.أ</b></div>
-          <div class="small muted mt-s">${p.lines.map((l) => `${l.item_name} × ${qty(l.qty)} ${l.unit}`).join(' · ')}</div>
+          ${p.tax != null ? html`<div class="small mt-s">قبل الضريبة <b class="num">${money(p.total - p.tax, 3)}</b> · الضريبة <b class="num">${money(p.tax, 3)}</b> · ${p.paid_method ? 'مدفوعة ' + ({ cash: 'نقداً', card: 'بطاقة', cliq: 'كليك' }[p.paid_method] || '') : 'على الحساب'}</div>` : ''}
+          ${p.lines.length > 4 ? html`<details class="small muted mt-s"><summary>${p.lines.length} صنف</summary>${p.lines.map((l) => html`<div class="row"><span class="grow">${l.item_name}</span><span class="num">${qty(l.qty)} × ${can('costs.view') ? money(l.unit_cost, 3) : l.unit}</span></div>`)}</details>` : html`<div class="small muted mt-s">${p.lines.map((l) => `${l.item_name} × ${qty(l.qty)} ${l.unit}`).join(' · ')}</div>`}
           ${p.note ? html`<div class="xs faint mt-s">${p.note}</div>` : ''}
           <div class="row mt-s">${p.status === 'draft' && can('purchases.approve') ? html`<button class="btn sm good" data-po-act="approve" data-id="${p.id}">${icon('check', 'sm')} اعتماد</button>` : ''}
             ${['approved', 'draft'].includes(p.status) && can('purchases.manage') && (p.status === 'approved' || can('purchases.approve')) ? html`<button class="btn sm primary" data-po-act="receive" data-id="${p.id}">${icon('download', 'sm')} استلام وإدخال للمخزون</button>` : ''}
@@ -226,6 +227,7 @@ export default async function (el, _, { setSub }) {
   on(el, 'click', '[data-new-item]', () => itemModal());
   on(el, 'click', '[data-adjust]', async (e, b) => { const it = (await api('/items')).find((x) => x.id == b.dataset.adjust); adjustModal(it); });
   on(el, 'click', '[data-new-po]', poModal);
+  on(el, 'click', '[data-import-po]', async () => (await import('./supplier-invoices.js')).importModal(load));
   on(el, 'click', '[data-new-sup]', () => supplierModal());
   on(el, 'click', '[data-po-act]', async (e, b) => {
     const a = b.dataset.poAct;

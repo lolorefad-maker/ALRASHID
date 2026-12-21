@@ -1,6 +1,7 @@
 // Customers, vehicles, unified service history, receivables, oil reminders
 import { applyConsent } from './retention.js';
 import { aiSuggestion } from '../lib/vehicle-id.js';
+import { peopleOf, linkPerson } from '../lib/workorders.js';
 import { all, one, insert, update, val, round3, parseJSON, today, addDays } from '../core/db.js';
 import { bad, notFound, required, str, num } from '../core/http.js';
 import { perm, requireAuth, audit, ownRow, can } from '../core/auth.js';
@@ -152,6 +153,7 @@ export default (r) => {
     );
     if (!v) throw notFound();
     v.history = vehicleHistory(v.id);
+    v.people = peopleOf(v.id); // owner + everyone who came with this car
     v.stats = {
       visits: v.history.filter((i) => i.status === 'issued').length,
       spent: round3(v.history.filter((i) => i.status === 'issued').reduce((s, i) => s + i.total, 0)),
@@ -194,6 +196,7 @@ export default (r) => {
       plate: b.plate, customer_id: b.customer_id, make: b.make, model: b.model, year: b.year, color: b.color,
       size_class: b.size_class, odometer: b.odometer, notes: b.notes,
     });
+    if (b.customer_id && Number(b.customer_id) !== before.customer_id) linkPerson(id, Number(b.customer_id), before.branch_id, { role: 'owner', verified: 1 });
     audit(ctx, 'update', 'vehicle', id, { summary: `تعديل سيارة ${before.plate}`, before, after: one('SELECT * FROM vehicles WHERE id = ?', [id]) });
     return { ok: true };
   });

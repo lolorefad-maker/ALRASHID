@@ -1,5 +1,7 @@
 // The AI staff of Al-Rashed. Every agent works from real data through the analytics engine (deterministic,
 // always available). When a Claude API key is configured, the general manager can also answer free questions.
+import { gateReport } from './gate-stats.js';
+import { cameraHealth } from './camera-health.js';
 import { all, one, val, round3, today, addDays, getSetting } from '../core/db.js';
 import {
   dayKpis, trafficForecast, stockForecast, weekOverWeek, cameraReconciliation, anomalies, profitability,
@@ -181,6 +183,26 @@ function contentFindings(reports, date) {
   if (by.editing) S.findings.push(finding('info', `${by.editing} فيديو قيد المونتاج.`));
   if (by.changes) S.findings.push(finding('warn', `${by.changes} بوست مطلوب تعديله بعد ملاحظاتك.`));
   S.content = p; L.content = p;
+}
+
+/** what the entrance shows, added to the reports of operations, control, marketing and business development */
+function gateFindings(reports, date) {
+  const branch = B || one('SELECT id FROM branches ORDER BY id LIMIT 1')?.id;
+  let d, w;
+  try { d = gateReport(branch, date, date); w = gateReport(branch, addDays(date, -6), date); } catch (e) { console.error('[agents] gate report:', e.message); return; }
+  const Y = reports.youssef, Z = reports.zaid, L = reports.layan, N = reports.noor, hour = (h) => `${h % 12 || 12} ${h < 12 ? 'صباحاً' : 'مساءً'}`;
+  if (d.entered) Y.findings.push(finding('info', `دخلت ${d.entered} سيارة اليوم: ${d.new_customers} لأول مرة و${d.returning} سبق أن زارتنا (${d.returning_pct}%).`));
+  if (w.wait.measured >= 5) Y.findings.push(finding(w.wait.avg_minutes > 25 ? 'warn' : 'good', `متوسط الانتظار قبل بدء الخدمة آخر 7 أيام ${Math.round(w.wait.avg_minutes)} دقيقة${w.peak ? `، والذروة حوالي الساعة ${hour(w.peak.hour)}` : ''}.`));
+  if (d.checkin.waiting_confirm) Y.findings.push(finding('warn', `${d.checkin.waiting_confirm} زبون سجّل نفسه على التابلت ولم يؤكده الاستقبال بعد.`));
+  if (d.left_without_service.count) Y.findings.push(finding('warn', `${d.left_without_service.count} سيارة غادرت اليوم بدون خدمة — اسأل الاستقبال عن السبب.`));
+  if (d.served_not_billed.count) Z.findings.push(finding('warn', `${d.served_not_billed.count} سيارة عليها خدمات وغادرت بدون إصدار فاتورة — للمراجعة قبل اعتبارها مخالفة.`));
+  if (d.unread) Z.findings.push(finding('warn', `${d.unread} سيارة لم تُقرأ لوحتها اليوم — يلزم إدخال رقمها من صفحة الاستقبال.`));
+  const cams = cameraHealth(branch).filter((c) => ['offline', 'silent'].includes(c.state));
+  if (cams.length && date === today()) Z.findings.push(finding('alert', `مشكلة اتصال بالكاميرا: ${cams.map((c) => c.name).join('، ')}.`));
+  if (w.sources.length) L.findings.push(finding('info', `أكثر مصدر للزبائن آخر 7 أيام: ${w.sources[0].name} (${w.sources[0].customers} زبون).`));
+  const x = w.cross_sell.find((c) => c.share_pct < 50);
+  if (x) N.findings.push(finding('info', `فرصة بيع: ${x.customers} زبون لقسم ${x.from} لم يجربوا ${x.to} آخر 90 يوماً (${x.share_pct}% فقط جرّبوا القسمين).`));
+  Y.gate = d;
 }
 
 function ranaReport(date) {
@@ -378,6 +400,7 @@ export function runDailyCycle(date = today(), branchId = null) {
   reports.khaled = khaled(date);
   reports.noor = noor(date);
   reports.zaid = zaid(date);
+  gateFindings(reports, date);
   reports.issa = issa(date, reports);
   const timeline = [
     { time: '08:00', agent: 'youssef', title: 'مدير العمليات', text: reports.youssef.findings[0]?.text },

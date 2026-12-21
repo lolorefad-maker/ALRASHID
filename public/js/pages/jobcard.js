@@ -40,6 +40,9 @@ export default async function (el, [id], { setTitle, setSub }) {
             ${draft && can('invoices.create') && !inv.dept_view ? html`<button class="btn sm" data-act="customer">${icon('users', 'sm')} ${inv.customer_id ? 'تغيير العميل' : 'تحديد العميل'}</button>` : ''}
             ${inv.vehicle_id && can('customers.manage') ? html`<a class="btn sm" href="#/vehicle/${inv.vehicle_id}">${icon('clock', 'sm')} سجل السيارة</a>` : ''}
           </div>
+          ${inv.work_order || inv.replaces || inv.replaced_by ? html`<div class="row wrap small mt-s" style="gap:8px">${inv.work_order ? html`<span class="badge">أمر العمل <span class="ltr">${inv.work_order}</span></span>` : ''}
+            ${draft && inv.work_order && inv.work_order_confirmed === false && can('visits.manage') ? html`<span class="badge warn">فتحتها الكاميرا — لم يؤكدها الاستقبال</span><a href="#/reception?v=confirm">تأكيد الزبون</a>` : ''}
+            ${inv.replaces ? html`<span class="badge info">بديلة عن <a href="#/job/${inv.replaces.id}">${inv.replaces.number}</a></span>` : ''}${inv.replaced_by ? html`<span class="badge info">بديلتها <a href="#/job/${inv.replaced_by.id}">${inv.replaced_by.number || 'مسودة مفتوحة'}</a></span>` : ''}</div>` : ''}
           ${!inv.make && inv.plate && draft ? html`<div id="mmr"></div>` : ''}
         </div>
 
@@ -134,6 +137,7 @@ export default async function (el, [id], { setTitle, setSub }) {
             ${inv.status === 'issued' && can('invoices.void') && inv.lines.some((l) => l.item_id && l.qty - (l.returned || 0) > 0) && inv.balance < 0.001 ? html`<button class="btn block" data-act="return">${icon('box', 'sm')} إرجاع قطعة / منتج</button>` : ''}
             ${inv.returns?.length ? html`<div class="alert alert-warn"><span class="ic-box">${icon('box', 'sm')}</span><div class="small"><b>مرتجعات:</b> ${inv.returns.map((r) => html`<div>${r.qty} × ${r.description} — ${money(r.amount, 3)} د.أ (${PAY[r.method] || r.method}) · ${r.user_name || ''} ${fdt(r.created_at)}<br><span class="xs muted">${r.reason}</span></div>`)}</div></div>` : ''}
             ${inv.amendments?.length ? html`<div class="alert alert-info"><span class="ic-box">${icon('plus', 'sm')}</span><div class="small"><b>تعديلات على الفاتورة:</b> ${inv.amendments.map((a) => html`<div>${a.lines.map((l) => `${l.qty} × ${l.description}`).join('، ')} — من ${money(a.total_before, 3)} إلى ${money(a.total_after, 3)} د.أ · ${a.user_name || ''} ${fdt(a.created_at)}<br><span class="xs muted">${a.reason}</span></div>`)}</div></div>` : ''}
+            ${inv.status === 'issued' && can('invoices.void') && !inv.returns?.length ? html`<button class="btn block" data-act="revise">${icon('edit', 'sm')} تعديل الفاتورة</button>` : ''}
             ${inv.status === 'issued' && can('invoices.void') && !inv.returns?.length ? html`<button class="btn danger block" data-act="void">${icon('x', 'sm')} إلغاء الفاتورة</button>` : ''}
             ${draft && can('invoices.create') ? html`<button class="btn ghost block small" data-act="cancel">${icon('trash', 'sm')} إلغاء أمر العمل</button>` : ''}
             ${inv.status !== 'draft' && inv.visit_id && !inv.exited_at && can('visits.manage') ? html`<button class="btn block" data-act="exit">${icon('logout', 'sm')} تسجيل خروج السيارة</button>` : ''}
@@ -267,6 +271,12 @@ export default async function (el, [id], { setTitle, setSub }) {
           try { inv = await api(`/invoices/${id}/return`, { method: 'POST', body: { lines, method: f.get('method'), reason: f.get('reason') } }); m.close(); toast('تم الإرجاع والاسترداد'); render(); } catch (err) { errToast(err); }
         }),
       });
+    }
+    if (a === 'revise') {
+      const reason = await confirmBox(`تُلغى الفاتورة ${inv.number} ويرجع مخزونها ودفعتها، وتُفتح نسخة عنها بنفس البنود لتعدّل الأسعار والكميات والخدمات ثم تصدرها برقم جديد. اكتب سبب التعديل:`, { title: 'تعديل فاتورة صادرة', reason: true, ok: 'فتح للتعديل', placeholder: 'مثال: السعر غلط' });
+      if (!reason) return;
+      try { const r = await api(`/invoices/${id}/revise`, { method: 'POST', body: { reason } }); toast('افتح البند وعدّله، ثم أصدر الفاتورة من جديد'); location.hash = '#/job/' + r.id; } catch (err) { errToast(err); }
+      return;
     }
     if (a === 'void') {
       const reason = await confirmBox(`سيتم إلغاء الفاتورة ${inv.number} بقيمة ${money(inv.total, 3)} د.أ وإرجاع المنتجات للمخزون. لا يمكن التراجع، ويُسجل الإلغاء باسمك في سجل التدقيق.`, { title: 'إلغاء الفاتورة', danger: true, ok: 'تأكيد الإلغاء', reason: true, placeholder: 'سبب الإلغاء (إلزامي)' });

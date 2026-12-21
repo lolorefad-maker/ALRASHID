@@ -9,6 +9,7 @@ import { addJob } from '../lib/scheduler.js';
 import { profiles, dashboard, runRetention, markConversions, refreshSegments, dueDates, settings, SOURCES, SEGMENTS, RULE_KINDS } from '../lib/retention.js';
 import { pointsBalance } from './loyalty.js';
 import { portalToken } from './growth.js';
+import '../lib/workorders.js'; // tables: work orders, people per car
 
 /** consent / source written from any form (reception, customer page, booking) — every change is timestamped */
 export function applyConsent(customerId, b, ctx, channel = 'reception') {
@@ -34,6 +35,8 @@ export function mergeCustomers(fromId, intoId, ctx) {
   tx(() => {
     for (const t of ['invoices', 'vehicles', 'visits', 'payments', 'loyalty_moves', 'messages', 'feedback', 'appointments', 'subscriptions', 'retention_reminders'])
       run(`UPDATE ${t} SET customer_id = ? WHERE customer_id = ?`, [intoId, fromId]);
+    run('UPDATE OR IGNORE vehicle_customers SET customer_id = ? WHERE customer_id = ?', [intoId, fromId]); // people behind each car
+    run('DELETE FROM vehicle_customers WHERE customer_id = ?', [fromId]);
     run('UPDATE customers SET referred_by = ? WHERE referred_by = ?', [intoId, fromId]);
     const keep = {};
     for (const k of ['phone', 'source', 'source_detail', 'city', 'tax_number', 'national_id']) if (!b[k] && a[k]) keep[k] = a[k];

@@ -505,3 +505,13 @@ pre { max-width: 100%; overflow-x: auto; }
   .top .lock-bar, .top #shiftBadge { order: 3; flex-basis: 100%; justify-content: center; font-size: 11px; white-space: normal; text-align: center; }
   .top #shiftBadge:empty { display: none; }
 }
+
+/* smart check-in: live reception list + camera invoices */
+.fd-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.fd-kpis div { background: var(--card); padding: 11px 14px; } .fd-kpis span { display: block; color: var(--muted); font-size: 12px; font-weight: 600; } .fd-kpis b { font-size: 21px; }
+.fd-card { padding: 0 14px 14px; overflow: hidden; } .fd-card > :first-child:not(.fd-pic) { margin-top: 14px; } .fd-pic { width: calc(100% + 28px); max-width: none; margin: 0 -14px; aspect-ratio: 16 / 8; object-fit: cover; background: var(--bg-2); }
+.fd-card > :last-child { margin-top: auto; flex-wrap: wrap; } .fd-card > :last-child .btn { flex: 1 1 auto; } .fd-card .num { white-space: nowrap; }
+@media (max-width: 620px) { .fd-kpis { grid-template-columns: 1fr 1fr; } }
+.fd-unread { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 12px; } .fd-u { display: flex; gap: 12px; align-items: center; } .fd-u img, .fd-u .noimg { width: 108px; height: 70px; object-fit: cover; border-radius: 10px; background: var(--bg-2); display: grid; place-items: center; flex: none; } .fd-u .col { min-width: 0; } .fd-u .row { flex-wrap: wrap; }
+.cam-inv { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 10px; max-height: 420px; overflow: auto; } .cam-i { display: flex; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; color: inherit; text-decoration: none; } .cam-i:hover { border-color: var(--gold); }
+.cam-i img, .cam-i .noimg { width: 92px; height: 66px; object-fit: cover; border-radius: 9px; background: var(--bg-2); display: grid; place-items: center; flex: none; } .cam-i > .col { flex: 1; }

@@ -147,7 +147,7 @@ export function postPending(branchId = null) {
     }
     for (const p of all(`SELECT * FROM purchases p WHERE status = 'received' ${B('p.branch_id')} AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.ref_type='purchase' AND j.ref_id=p.id)`))
       n += post(p.branch_id, p.received_at, 'purchase', p.id, `استلام طلب شراء #${p.id}`, [
-        { account: acc('inventory'), debit: p.total }, { account: acc('ap'), credit: p.total }]) ? 1 : 0;
+        { account: acc('inventory'), debit: p.total }, { account: PAY_ACC[p.paid_method] || acc('ap'), credit: p.total } /* paid on the spot → from the till / bank, otherwise owed to the supplier */]) ? 1 : 0;
     for (const x of all(`SELECT * FROM external_sales x WHERE 1=1 ${B('x.branch_id')} AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.ref_type='external' AND j.ref_id=x.id)`))
     {
       // each linked system has its own revenue account (registry); unknown systems fall back to the café account
