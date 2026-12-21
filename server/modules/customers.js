@@ -1,4 +1,6 @@
 // Customers, vehicles, unified service history, receivables, oil reminders
+import { applyConsent } from './retention.js';
+import { aiSuggestion } from '../lib/vehicle-id.js';
 import { all, one, insert, update, val, round3, parseJSON, today, addDays } from '../core/db.js';
 import { bad, notFound, required, str, num } from '../core/http.js';
 import { perm, requireAuth, audit, ownRow, can } from '../core/auth.js';
@@ -97,6 +99,7 @@ export default (r) => {
       national_id: str(b.national_id, 30), city: str(b.city, 60), credit_limit: round3(num(b.credit_limit)), notes: str(b.notes, 1000),
     });
     audit(ctx, 'create', 'customer', id, { summary: `عميل جديد: ${b.name}` });
+    applyConsent(id, b, ctx, 'staff');
     return { id };
   });
 
@@ -111,6 +114,7 @@ export default (r) => {
       credit_limit: b.credit_limit == null ? undefined : round3(num(b.credit_limit)), notes: b.notes, no_messages: b.no_messages === undefined ? undefined : b.no_messages ? 1 : 0,
     });
     audit(ctx, 'update', 'customer', id, { summary: `تعديل عميل: ${before.name}`, before, after: one('SELECT * FROM customers WHERE id = ?', [id]) });
+    applyConsent(id, b, ctx, 'staff');
     return { ok: true };
   });
 
@@ -129,12 +133,15 @@ export default (r) => {
 
   r.get('/api/vehicles/by-plate/:plate', requireAuth, (ctx) => {
     const v = one(
-      `SELECT v.*, c.name customer_name, c.phone customer_phone FROM vehicles v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.plate = ? AND v.branch_id = ?`,
+      `SELECT v.*, c.name customer_name, c.phone customer_phone, c.source customer_source, c.consent_reminders, c.consent_offers, c.no_messages FROM vehicles v LEFT JOIN customers c ON c.id = v.customer_id WHERE v.plate = ? AND v.branch_id = ?`,
       [normalizePlate(ctx.params.plate), ctx.branch]
     );
-    if (!v) return { found: false, plate: normalizePlate(ctx.params.plate) };
+    const plate = normalizePlate(ctx.params.plate);
+    // a camera may already have recognised the car (AI vision): offered to reception as a suggestion
+    const suggestion = !v?.make ? aiSuggestion(plate, ctx.branch) : null;
+    if (!v) return { found: false, plate, suggestion };
     v.history = vehicleHistory(v.id).slice(0, 5);
-    return { found: true, vehicle: v };
+    return { found: true, vehicle: v, suggestion };
   });
 
   r.get('/api/vehicles/:id', perm('customers.manage'), (ctx) => {

@@ -1,8 +1,8 @@
 // Linked-systems hub: registry, keys bound to one system, own revenue account, group report, permissions, unified login.
 // Needs Al-Rashed (:4100) and the café (:4200) running and linked (alrashed-cafe/scripts/link-demo.mjs). Run: node test/linked.test.mjs
 import { DatabaseSync } from 'node:sqlite';
-const BASE = 'http://localhost:4100', CAFE = 'http://localhost:4200', PW = process.env.DEMO_PASSWORD || 'Rashed@2026';
-const db = new DatabaseSync(new URL('../data/alrashed.db', import.meta.url).pathname.replace(/^\/(\w:)/, '$1'), { readOnly: true });
+const BASE = process.env.BASE || 'http://localhost:4100', CAFE = process.env.CAFE || 'http://localhost:4200', PW = process.env.DEMO_PASSWORD || 'Rashed@2026';
+const db = new DatabaseSync(process.env.DB_PATH || new URL('../data/alrashed.db', import.meta.url).pathname.replace(/^\/(\w:)/, '$1'), { readOnly: true });
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  ✓', m); } else { fail++; console.log('  ✗', m); } };
 const near = (a, b, t = 0.01) => Math.abs(a - b) <= t;

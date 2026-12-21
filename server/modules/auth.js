@@ -135,7 +135,7 @@ export default (r) => {
     checkLoginRate(key); loginFailed(key); // at most a few requests per 15 minutes
     const generic = { ok: true, message: 'إذا كان الحساب مرتبطاً برقم موبايل ستصلك رسالة فيها رمز خلال دقيقة. إن لم تصل، اطلب من المالك رابط إعادة تعيين.' };
     const cfg = getSetting('messaging') || {};
-    const auto = (cfg.provider === 'whatsapp_cloud' && cfg.wa_phone_id && cfg.wa_token) || (cfg.provider === 'sms_http' && cfg.sms_url);
+    const auto = (cfg.provider === 'whatsapp_cloud' && cfg.wa_phone_id && cfg.wa_token && (cfg.wa_templates?.reset_code || cfg.wa_allow_text)) || (cfg.provider === 'sms_http' && cfg.sms_url);
     const u = one('SELECT * FROM users WHERE lower(username) = lower(?) AND active = 1', [username]);
     if (!u || !u.phone || !intlPhone(u.phone) || !auto) return generic;
     const code = String(crypto.randomInt(100000, 1000000));

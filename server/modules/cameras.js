@@ -12,6 +12,7 @@ import { openVisit } from './visits.js';
 import { stationRead, closeStaysForVisit, staysReport } from '../lib/stations.js';
 import { addJob } from '../lib/scheduler.js';
 import { addDays } from '../core/db.js';
+import { identifyCameraEvent, vehicleSuggestion } from '../lib/vehicle-id.js';
 
 /** privacy: plate photos are kept N days (setting), then deleted; reads themselves are kept for the audit trail up to event_days */
 export function purgeCameraData(day = today()) {
@@ -75,6 +76,8 @@ export function ingestEvent(device, { plate, direction, at, confidence, image, i
     vehicle: vehicle ? JSON.stringify(vehicle).slice(0, 300) : null,
   });
   if (image) { const url = saveSnapshot(id, image); if (url) run('UPDATE camera_events SET image_url = ? WHERE id = ?', [url, id]); }
+  // make / model in the background (records first, AI vision only for unknown cars) — never delays the gate
+  if (zone === 'gate' && direction !== 'out' && (image || p)) setImmediate(() => identifyCameraEvent({ id, plate: p, branch: device.branch_id, image, zone, direction: dir }));
   run('UPDATE camera_devices SET last_seen_at = ? WHERE id = ?', [nowLocal(), device.id]);
   if (zone !== 'gate') return { id, plate: p, zone, stay: stationRead(device, { plate: p, direction: dir, when, eventId: id }) }; // timing only
   const cfg = getSetting('cameras');
@@ -167,6 +170,18 @@ export default (r) => {
   });
 
   r.get('/api/cameras/accuracy', perm('cameras.view'), (ctx) => ({ engines: accuracyStats(ctx.branch, num(ctx.query.days, 30)), vision: llmAvailable() }));
+
+  // make / model for a plate: from the customer records, else the latest AI suggestion from the cameras
+  r.get('/api/cameras/vehicle/:plate', perm('cameras.view', 'visits.manage'), (ctx) => ({ plate: normalizePlate(ctx.params.plate), suggestion: vehicleSuggestion(normalizePlate(ctx.params.plate), ctx.branch) }));
+  // identify the car in a stored camera event now (button on the events list)
+  r.post('/api/cameras/events/:id/identify', perm('cameras.review', 'cameras.manage'), async (ctx) => {
+    const ev = one('SELECT * FROM camera_events WHERE id = ? AND branch_id = ?', [Number(ctx.params.id), ctx.branch]);
+    if (!ev) throw notFound('حدث غير موجود');
+    const f = ev.image_url?.startsWith('/api/cameras/snapshot/') ? fs.readdirSync(SNAP_DIR).find((n) => n.startsWith(ev.id + '.')) : null;
+    const image = f ? `data:image/${f.endsWith('png') ? 'png' : f.endsWith('webp') ? 'webp' : 'jpeg'};base64,${fs.readFileSync(path.join(SNAP_DIR, f)).toString('base64')}` : null;
+    const mmr = await identifyCameraEvent({ id: ev.id, plate: ev.plate, branch: ev.branch_id, image, zone: ev.zone || 'gate', direction: ev.direction === 'out' ? 'in' : ev.direction });
+    return { ok: !!mmr, mmr, reason: mmr ? undefined : image ? 'لم يتمكن الذكاء الاصطناعي من تمييز السيارة في الصورة' : 'لا توجد صورة لهذا الحدث' };
+  });
 
   r.get('/api/cameras/devices', perm('cameras.view'), (ctx) =>
     all(`SELECT id, name, location, direction, COALESCE(zone, 'gate') zone, key_prefix, active, last_seen_at, created_at,

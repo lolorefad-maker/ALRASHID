@@ -6,8 +6,17 @@ import { perm, audit, ownRow } from '../core/auth.js';
 import { normalizePlate, normalizePhone } from '../lib/util.js';
 import { upsertVehicle } from './customers.js';
 import { emit } from '../lib/webhooks.js';
+import { applyConsent } from './retention.js';
 
-export function openVisit({ plate, customer, vehicle = {}, odometer, notes, source = 'manual', camera_event_id, at }, ctx) {
+export function openVisit(args, ctx) {
+  const res = openVisitTx(args, ctx);
+  // how the customer heard of us + message consent, asked once at reception (never overwrites a recorded source)
+  const m = args.marketing || {};
+  const cid = res.customer_id;
+  if (cid && (m.source || m.consent_reminders != null || m.consent_offers != null)) applyConsent(cid, m, ctx, 'reception');
+  return res;
+}
+function openVisitTx({ plate, customer, vehicle = {}, odometer, notes, source = 'manual', camera_event_id, at }, ctx) {
   const p = normalizePlate(plate);
   if (!p || p.length < 3) throw bad('رقم لوحة غير صالح');
   return tx(() => {
@@ -39,7 +48,7 @@ export function openVisit({ plate, customer, vehicle = {}, odometer, notes, sour
         if (odometer && !existing.odometer) update('visits', existing.id, { odometer: num(odometer) });
         audit(ctx, 'update', 'visit', existing.id, { summary: `استكمال بيانات السيارة ${p} من الاستقبال${formCustomer && !existing.customer_id ? ' وربطها بالعميل' : ''}` });
       }
-      return { visit_id: existing.id, invoice_id: inv?.id, existing: true, customer_linked: !!(formCustomer && !existing.customer_id) };
+      return { visit_id: existing.id, invoice_id: inv?.id, existing: true, customer_linked: !!(formCustomer && !existing.customer_id), customer_id: existing.customer_id || formCustomer || null };
     }
     // customer
     let customerId = fromForm();
@@ -57,7 +66,7 @@ export function openVisit({ plate, customer, vehicle = {}, odometer, notes, sour
     linkStays(visitId, p, B, (at || nowLocal()).slice(0, 10)); // a wash camera may have seen the car before its job card was opened
     audit(ctx, 'create', 'visit', visitId, { summary: `دخول السيارة ${p} (${source === 'camera' ? 'كاميرا' : 'يدوي'})` });
     emit('visit.opened', { visit_id: visitId, invoice_id: invoiceId, plate: p, source }, B);
-    return { visit_id: visitId, invoice_id: invoiceId, existing: false };
+    return { visit_id: visitId, invoice_id: invoiceId, existing: false, customer_id: customerId || null };
   });
 }
 

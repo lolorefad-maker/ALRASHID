@@ -31,6 +31,10 @@ export const PERMISSIONS = {
   'invoices.amend': 'إضافة بنود على فاتورة صادرة (نسيان صنف أو خدمة)',
   'invoices.view_all': 'عرض كل الفواتير',
   'customers.manage': 'إدارة العملاء والسيارات',
+  'retention.view': 'لوحة عودة الزبائن وتحليل إنفاق العملاء',
+  'marketing.approve': 'اعتماد رسائل العملاء والمحتوى قبل الإرسال أو النشر',
+  'content.manage': 'استوديو المحتوى (التخطيط والإنتاج)',
+  'content.upload': 'رفع صور وفيديوهات خام للاستوديو',
   'costs.view': 'رؤية التكاليف والأرباح',
   'inventory.view': 'عرض المخزون',
   'inventory.manage': 'إدارة المخزون والأصناف والتسويات',
@@ -62,7 +66,8 @@ export const PERMISSIONS = {
 const ALL = Object.keys(PERMISSIONS);
 export const ROLES = {
   owner: { name: 'صاحب المشروع', perms: ALL },
-  manager: { name: 'المدير العام', perms: ALL.filter((p) => !['backup.manage', 'apikeys.manage', 'branches.manage'].includes(p)) },
+  // approving what customers receive / what gets published stays with the owner (can be granted to a person explicitly)
+  manager: { name: 'المدير العام', perms: ALL.filter((p) => !['backup.manage', 'apikeys.manage', 'branches.manage', 'marketing.approve'].includes(p)) },
   accountant: {
     name: 'المحاسب',
     perms: ['dashboard.view', 'invoices.view_all', 'invoices.create', 'invoices.issue', 'customers.manage', 'costs.view', 'inventory.view',
@@ -79,7 +84,7 @@ export const ROLES = {
     name: 'مدير فرع',
     perms: ['dashboard.view', 'visits.manage', 'invoices.create', 'invoices.issue', 'invoices.discount', 'invoices.view_all', 'customers.manage',
       'costs.view', 'inventory.view', 'inventory.manage', 'purchases.manage', 'hr.view', 'hr.manage', 'cameras.view', 'ai.use', 'reports.view', 'products.import',
-      'invoices.amend', 'cameras.review', 'export.data', 'finance.view'],
+      'invoices.amend', 'cameras.review', 'export.data', 'finance.view', 'retention.view', 'content.manage'],
   },
   cashier: {
     name: 'كاشير / استقبال',
@@ -89,7 +94,8 @@ export const ROLES = {
 };
 
 // every role sees the bookings (online + staff); creating / changing them stays with visits.manage
-for (const r of Object.values(ROLES)) if (!r.perms.includes('appointments.view')) r.perms.push('appointments.view');
+// every role can film and upload raw footage to the content studio
+for (const r of Object.values(ROLES)) for (const p of ['appointments.view', 'content.upload']) if (!r.perms.includes(p)) r.perms.push(p);
 
 /** a 'dept_manager' with no department set is really a branch manager (older accounts) */
 const effectiveRole = (user) => (user.role === 'dept_manager' && !userDepts(user).length ? 'branch_manager' : user.role);

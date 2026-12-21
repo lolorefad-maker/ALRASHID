@@ -1,8 +1,8 @@
 // Service worker: keeps the whole app on the device so it opens and works without internet
 // (reception + cashier queue their work locally — see offline in lib.js). Data always comes live from the server when online.
-const CACHE = 'alrashed-v6';
+const CACHE = 'alrashed-v8';
 const PAGES = ['appointments', 'branches', 'builder', 'cameras', 'customer', 'customers', 'dashboard', 'departments', 'einvoice', 'finance', 'hr', 'inventory', 'invoices', 'jobcard',
-  'ledger', 'linked', 'messages', 'my', 'office', 'pos', 'products', 'reception', 'reports', 'settings', 'station', 'subscriptions', 'vehicle', 'growth', 'ops', 'jobcard-extra'];
+  'ledger', 'linked', 'messages', 'my', 'office', 'pos', 'products', 'reception', 'reports', 'settings', 'station', 'subscriptions', 'vehicle', 'growth', 'ops', 'jobcard-extra', 'retention', 'studio', 'shoot'];
 const SHELL = ['/', '/index.html', '/css/app.css', '/js/app.js', '/js/lib.js', '/js/barcode.js', '/vendor/qrcode.js', '/manifest.webmanifest', '/icons/icon.svg',
   ...PAGES.map((p) => `/js/pages/${p}.js`)];
 self.addEventListener('install', (e) => {

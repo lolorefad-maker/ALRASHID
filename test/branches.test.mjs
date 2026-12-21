@@ -89,7 +89,7 @@ ok(accu.engines.some((e) => e.engine === 'edge-ocr' && e.total >= 1), 'accuracy 
 
 console.log('6) linked café system (external sales)');
 const keyR = (await admin('/apikeys', { method: 'POST', body: { name: 'cafe-test', write: true, branches: [1] } })).data.key;
-const ext = (path, body) => fetch('http://localhost:4100/api' + path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + keyR, 'Content-Type': 'application/json', 'X-Branch': '1' }, body: body ? JSON.stringify(body) : undefined }).then(async (r) => ({ status: r.status, data: await r.json() }));
+const ext = (path, body) => fetch(BASE + '/api' + path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + keyR, 'Content-Type': 'application/json', 'X-Branch': '1' }, body: body ? JSON.stringify(body) : undefined }).then(async (r) => ({ status: r.status, data: await r.json() }));
 const day = new Date().toISOString().slice(0, 10);
 const push = { system: 'cafe', ref: 'test-' + Date.now(), date: day, orders: 10, gross: 25.5, tax: 3.517, discount: 0, cost: 6, by_method: { cash: 15.5, card: 5, cliq: 5 } };
 ok((await ext('/v1/external/sales', push)).status === 200, 'café pushes its daily sales to Al-Rashed');

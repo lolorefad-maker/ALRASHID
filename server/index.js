@@ -35,6 +35,8 @@ import loyaltyRoutes from './modules/loyalty.js';
 import displayRoutes from './modules/display.js';
 import offlineRoutes from './modules/offline.js';
 import growthRoutes from './modules/growth.js';
+import retentionRoutes from './modules/retention.js';
+import contentRoutes from './modules/content.js';
 import inspectionRoutes from './modules/inspections.js';
 import opsRoutes from './modules/ops.js';
 import { startScheduler } from './lib/scheduler.js';
@@ -43,7 +45,7 @@ bootstrap();
 
 const router = new Router();
 [authRoutes, coreRoutes, customerRoutes, visitRoutes, invoiceRoutes, inventoryRoutes, financeRoutes, hrRoutes,
-  cameraRoutes, aiRoutes, einvoiceRoutes, adminRoutes, publicApiRoutes, dashboardRoutes, branchRoutes, productRoutes, accountingRoutes, posRoutes, linkedRoutes, process.env.DISABLE_BUILDER === '1' ? () => {} : builderRoutes, messageRoutes, appointmentRoutes, loyaltyRoutes, displayRoutes, offlineRoutes, growthRoutes, inspectionRoutes, opsRoutes].forEach((r) => r(router));
+  cameraRoutes, aiRoutes, einvoiceRoutes, adminRoutes, publicApiRoutes, dashboardRoutes, branchRoutes, productRoutes, accountingRoutes, posRoutes, linkedRoutes, process.env.DISABLE_BUILDER === '1' ? () => {} : builderRoutes, messageRoutes, appointmentRoutes, loyaltyRoutes, displayRoutes, offlineRoutes, growthRoutes, retentionRoutes, contentRoutes, inspectionRoutes, opsRoutes].forEach((r) => r(router));
 
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const MIME = {
@@ -67,6 +69,7 @@ function serveStatic(req, res, pathname) {
   else if (rel === '/screen') rel = '/screen.html';
   else if (/^\/t\/[\w-]{20,}$/.test(rel)) rel = '/track.html';
   else if (/^\/me\/[\w-]{20,}$/.test(rel)) rel = '/portal.html';
+  else if (/^\/stop\/[\w-]{20,}$/.test(rel)) rel = '/stop.html';
   if (rel === '/' || !path.extname(rel)) rel = '/index.html'; // SPA fallback
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, 'Forbidden');
@@ -107,7 +110,8 @@ const server = http.createServer(async (req, res) => {
 
   const ctx = { req, res, url, query: Object.fromEntries(url.searchParams), ip: clientIp(req), params: {}, body: {} };
   try {
-    const m = router.match(req.method, pathname);
+    // Meta's servers check a media link with HEAD before downloading it
+    const m = router.match(req.method === 'HEAD' && pathname.startsWith('/api/public/content/') ? 'GET' : req.method, pathname);
     if (!m) throw new HttpError(404, 'مسار غير معروف');
     ctx.params = m.params;
 

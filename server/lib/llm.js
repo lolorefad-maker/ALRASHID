@@ -13,7 +13,7 @@ export const envKeySet = () => ENV_KEYS.some((k) => process.env[k]);
 
 // quality tiers → engine models (tried in order: busy/limited models fall through to the next)
 const TIERS = {
-  google: { fast: ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.5-flash'], smart: ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest'], pro: ['gemini-pro-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'] },
+  google: { fast: ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'gemini-flash-latest', 'gemini-3.5-flash'], smart: ['gemini-3.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite'], pro: ['gemini-pro-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'] },
   anthropic: { fast: ['claude-haiku-5-5'], smart: ['claude-sonnet-5-5'], pro: ['claude-opus-5-5'] },
 };
 // tool-using agents: models that are strong at function calling first, several distinct fallbacks (busy models are common on free keys)
@@ -66,24 +66,28 @@ export function personaPrompt(agent, business = 'مركز الراشد لخدم�
   return `${who}\nتعمل ضمن فريق افتراضي: ${TEAM}.\n\n${IDENTITY}\n${selfIntro(agent)}\n\n${RULES}`;
 }
 
-async function callGoogle(e, model, { system, messages, maxTokens, image }) {
+async function callGoogle(e, model, { system, messages, maxTokens, image, images, json }) {
   const contents = messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(m.content) }] }));
-  if (image) contents[contents.length - 1].parts.unshift({ inline_data: { mime_type: image.mediaType, data: image.data } });
-  const body = { contents, generationConfig: { maxOutputTokens: maxTokens, temperature: 0.4, thinkingConfig: { thinkingLevel: 'low' } } };
+  const imgs = images?.length ? images : image ? [image] : [];
+  // several images (video frames): each one is preceded by its label so the model can cite it
+  contents[contents.length - 1].parts.unshift(...imgs.flatMap((im) => [...(im.label ? [{ text: im.label }] : []), { inline_data: { mime_type: im.mediaType, data: im.data } }]));
+  const body = { contents, generationConfig: { maxOutputTokens: maxTokens, temperature: 0.4, thinkingConfig: { thinkingLevel: 'low' }, ...(json ? { responseMimeType: 'application/json' } : {}) } };
   if (system) body.systemInstruction = { parts: [{ text: system }] };
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: 'POST', headers: { 'x-goog-api-key': e.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(45000),
+    method: 'POST', headers: { 'x-goog-api-key': e.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(imgs.length > 1 ? 90000 : 45000),
   });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(j.error?.message || 'HTTP ' + res.status), { http: res.status });
   const c = j.candidates?.[0];
   if (!c) return { refused: true };
   if (c.finishReason === 'SAFETY' || c.finishReason === 'PROHIBITED_CONTENT') return { refused: true };
-  return { text: (c.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join('').trim() };
+  const u = j.usageMetadata || {};
+  return { text: (c.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join('').trim(), usage: { in: u.promptTokenCount || 0, out: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) } };
 }
 
-async function callAnthropic(e, model, { system, messages, maxTokens, image }) {
-  const content = (m, last) => (image && last ? [{ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } }, { type: 'text', text: String(m.content) }] : String(m.content));
+async function callAnthropic(e, model, { system, messages, maxTokens, image, images }) {
+  const imgs = images?.length ? images : image ? [image] : [];
+  const content = (m, last) => (imgs.length && last ? [...imgs.flatMap((im) => [...(im.label ? [{ type: 'text', text: im.label }] : []), { type: 'image', source: { type: 'base64', media_type: im.mediaType, data: im.data } }]), { type: 'text', text: String(m.content) }] : String(m.content));
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST', headers: { 'x-api-key': e.key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, signal: AbortSignal.timeout(60000),
     body: JSON.stringify({ model, max_tokens: maxTokens, ...(system ? { system } : {}), messages: messages.map((m, i) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: content(m, i === messages.length - 1) })) }),
@@ -91,11 +95,11 @@ async function callAnthropic(e, model, { system, messages, maxTokens, image }) {
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(j.error?.message || 'HTTP ' + res.status), { http: res.status });
   if (j.stop_reason === 'refusal') return { refused: true };
-  return { text: (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim() };
+  return { text: (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(), usage: { in: j.usage?.input_tokens || 0, out: j.usage?.output_tokens || 0 } };
 }
 
 /** one completion with automatic fallback across the tier's models. Returns { text, model } */
-export async function complete({ system, messages, maxTokens = 2048, image = null, quiet = false }) {
+export async function complete({ system, messages, maxTokens = 2048, image = null, images = null, json = false, quiet = false }) {
   const e = engine();
   if (!e) throw fail(`${BRAND} غير مفعّل بعد — أضف مفتاح التفعيل من الإعدادات ← الذكاء الاصطناعي.`, 400);
   // the API needs alternating turns that start with the user
@@ -104,9 +108,9 @@ export async function complete({ system, messages, maxTokens = 2048, image = nul
   let last;
   for (const model of e.models) {
     try {
-      const r = await (e.provider === 'anthropic' ? callAnthropic : callGoogle)(e, model, { system, messages: msgs, maxTokens, image });
-      if (r.refused) return { text: 'عذراً، لا أستطيع الإجابة على هذا الطلب.', model };
-      if (r.text) return { text: scrub(r.text), model };
+      const r = await (e.provider === 'anthropic' ? callAnthropic : callGoogle)(e, model, { system, messages: msgs, maxTokens, image, images, json });
+      if (r.refused) return { text: 'عذراً، لا أستطيع الإجابة على هذا الطلب.', model, refused: true };
+      if (r.text) return { text: json ? r.text : scrub(r.text), model, usage: r.usage, provider: e.provider };
       last = new Error('empty');
     } catch (err) {
       last = err;
@@ -236,6 +240,36 @@ export async function readPlateVision(imageB64, mediaType = 'image/jpeg') {
     return { plate: j.plate || null, confidence: Math.max(0, Math.min(1, Number(j.confidence) || 0)), vehicle: j.vehicle || null, engine: 'ai-vision' };
   } catch (e) {
     console.warn('[anpr] vision failed:', e.message);
+    return null;
+  }
+}
+
+const VEHICLE_PROMPT = `You identify vehicles for a car service center in Jordan from an entrance-camera frame.
+First check what the photo shows. You may identify a vehicle ONLY if most of its exterior is visible (front, rear or side view of the body).
+If the photo shows only the interior (seats, dashboard, steering wheel, controls), an engine, a close-up of one part (a light, a wheel, a door, a badge), or no vehicle at all,
+answer make null, model null, confidence 0 — do not guess the car from interior or detail shots.
+If several vehicles are visible, describe the largest / closest one and ignore the others.
+Identify its make, model, colour and body type. Judge the model from the body shape, lights and grille, not only from a badge.
+Use the international English make and model names (e.g. "Toyota" "Corolla", "Hyundai" "Elantra", "Kia" "Sportage", "Mercedes-Benz" "E-Class").
+Give the colour in Arabic as one common word (أبيض، أسود، فضي، رمادي، أحمر، أزرق، كحلي، أخضر، بيج، بني، ذهبي، برتقالي، أصفر).
+Body type: small (hatchback / city car), sedan, suv (SUV / crossover / jeep), van (van / minibus), truck (pickup / truck).
+If you recognise the make but are not sure of the model, give the make with model null. "confidence" is how sure you are of the MODEL: 0.9+ only when the model is unmistakable.
+Answer with ONLY one JSON object, no prose:
+{"make": "Toyota" or null, "model": "Corolla" or null, "year_range": "2014-2018" or null, "color": "فضي" or null, "body": "small|sedan|suv|van|truck" or null, "confidence": number 0..1}`;
+
+/** Recognise make / model / colour / body of the vehicle in a camera frame. image: base64 (no data: prefix). */
+export async function identifyVehicleVision(imageB64, mediaType = 'image/jpeg') {
+  if (!engine()) return null;
+  try {
+    const { text, model } = await complete({ messages: [{ role: 'user', content: VEHICLE_PROMPT }], image: { data: imageB64, mediaType }, maxTokens: 400, quiet: true });
+    const m = String(text).match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const j = JSON.parse(m[0]);
+    const clean = (s, n = 40) => (typeof s === 'string' && s.trim() && !/^(null|unknown|n\/a)$/i.test(s.trim()) ? s.trim().slice(0, n) : null);
+    const body = ['small', 'sedan', 'suv', 'van', 'truck'].includes(j.body) ? j.body : null;
+    return { model_used: model, make: clean(j.make, 30), model: clean(j.model, 40), year_range: clean(j.year_range, 12), color: clean(j.color, 12), body, confidence: Math.max(0, Math.min(1, Number(j.confidence) || 0)) };
+  } catch (e) {
+    console.warn('[vehicle-id] vision failed:', e.message);
     return null;
   }
 }

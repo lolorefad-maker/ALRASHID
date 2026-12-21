@@ -7,6 +7,8 @@ import {
 } from './analytics.js';
 import { median, mad, robustZ, trimOutliers, mean, std } from './stats.js';
 import { postPending } from './ledger.js';
+import { retentionReport } from './retention.js';
+import { pipeline as contentPipeline } from './content.js';
 
 const f = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 }));
 // Arabic number agreement: 1 → singular, 2 → dual, 3–10 → plural, 11+ → singular
@@ -30,6 +32,8 @@ export const AGENTS = [
     duty: 'تقترح عروضاً بناءً على ضعف المبيعات، تجهز نصوص الإعلانات وجدول النشر، وتتابع العملاء المنقطعين.' },
   { id: 'sara', name: 'سارة', role: 'التصميم', title: 'المصممة', color: '#9333EA', icon: 'palette',
     duty: 'تحوّل عروض التسويق إلى تصاميم جاهزة للنشر على فيسبوك وإنستغرام بهوية الراشد.' },
+  { id: 'rana', name: 'رنا', role: 'عودة الزبائن', title: 'مديرة علاقات وعودة الزبائن', color: '#0EA5E9', icon: 'gift',
+    duty: 'تحلل سلوك كل زبون وتتوقع زيارته القادمة، تكتشف المعرضين للانقطاع، تجهز تذكيرات وعروضاً مخصصة حسب ربحية الزبون بانتظار موافقتك، وتتابع الشكاوى.' },
   { id: 'khaled', name: 'خالد', role: 'الاستثمار', title: 'مدير الاستثمار', color: '#16A34A', icon: 'trend',
     duty: 'يحسب ربحية كل خدمة ومنتج، ويقترح أين تستثمر وقت العمال والمساحة لتحقيق أعلى عائد.' },
   { id: 'noor', name: 'نور', role: 'الأبحاث', title: 'مديرة تطوير الأعمال', color: '#EA580C', icon: 'search',
@@ -159,6 +163,29 @@ function ahmad() {
   if (!out.length) out.push(finding('good', 'المخزون بحالة جيدة ولا توجد أصناف حرجة.'));
   const value = fc.reduce((s, x) => s + x.stockValue, 0);
   return { summary: urgent.length ? `${cnt(urgent.length, 'صنف', 'صنفان', 'أصناف')} بحاجة لانتباه` : 'المخزون سليم', findings: out, stockValue: round3(value) };
+}
+
+/** the Content Studio pipeline in Lian's and Sara's daily reports */
+function contentFindings(reports, date) {
+  const branch = B || one('SELECT id FROM branches ORDER BY id LIMIT 1')?.id;
+  let p;
+  try { p = contentPipeline(branch, date); } catch { return; }
+  const L = reports.layan, S = reports.sara;
+  const by = p.by || {};
+  if (p.awaiting) L.findings.push(finding('warn', `${p.awaiting} بوست جاهز بانتظار موافقتك في استوديو المحتوى.`, { action: 'content_approvals', count: p.awaiting }));
+  if (p.paid_waiting) L.findings.push(finding('warn', `${p.paid_waiting} اقتراح حملة ممولة بانتظار قرارك (لا يُصرف شيء بدون موافقتك).`, { action: 'content_paid' }));
+  if (p.published_7d) L.findings.push(finding('good', `نشرنا ${p.published_7d} بوست آخر 7 أيام.`));
+  if (by.ready_to_publish) L.findings.push(finding('warn', `${by.ready_to_publish} بوست حان موعد نشره — انشره وسجّل الرابط.`));
+  if (p.overdue_shoots) S.findings.push(finding('warn', `${p.overdue_shoots} تصوير متأخر — الفريق لم يرفع اللقطات بعد.`, { action: 'shoots' }));
+  if (p.today_shoots.length) S.findings.push(finding('info', `مطلوب تصوير اليوم: ${p.today_shoots.slice(0, 3).map((x) => x.title).join('، ')}.`));
+  if (by.editing) S.findings.push(finding('info', `${by.editing} فيديو قيد المونتاج.`));
+  if (by.changes) S.findings.push(finding('warn', `${by.changes} بوست مطلوب تعديله بعد ملاحظاتك.`));
+  S.content = p; L.content = p;
+}
+
+function ranaReport(date) {
+  const branch = B || one('SELECT id FROM branches ORDER BY id LIMIT 1')?.id;
+  try { return retentionReport(branch, date); } catch (e) { return { summary: 'تعذر التحليل', findings: [finding('info', 'تحليل الزبائن غير متاح حالياً: ' + e.message)] }; }
 }
 
 function layan(date) {
@@ -345,7 +372,9 @@ export function runDailyCycle(date = today(), branchId = null) {
   reports.ahmad = ahmad(date);
   reports.layan = layan(date);
   reports.sara = sara(reports.layan);
+  contentFindings(reports, date);
   reports.omar = omar(date);
+  reports.rana = ranaReport(date);
   reports.khaled = khaled(date);
   reports.noor = noor(date);
   reports.zaid = zaid(date);
@@ -371,6 +400,12 @@ function issa(date, reports) {
   if (offer && reports.layan.findings.some((x) => x.level === 'warn')) decisions.push({ agent: 'layan', title: `إطلاق عرض: ${offer.title}`, detail: `${offer.body} — لرفع مبيعات ${offer.deptName}.`, impact: 'استعادة المبيعات المنخفضة', type: 'offer', payload: offer });
   const lapsed = reports.layan.findings.find((x) => x.action === 'lapsed');
   if (lapsed) decisions.push({ agent: 'layan', title: 'حملة استرجاع العملاء المنقطعين', detail: lapsed.text, impact: 'إعادة عملاء دائمين', type: 'campaign' });
+  const comp = reports.rana.findings.find((x) => x.action === 'complaints');
+  if (comp) decisions.push({ agent: 'rana', title: 'متابعة شكاوى الزبائن المفتوحة', detail: comp.text, impact: 'منع خسارة الزبون وتقييم سلبي', type: 'review' });
+  const risk = reports.rana.findings.find((x) => x.action === 'at_risk');
+  if (risk && risk.count >= 3) decisions.push({ agent: 'rana', title: `استرجاع ${risk.count} زبون معرّض للانقطاع`, detail: `${risk.text} العرض المقترح: ${reports.rana.offer?.text || 'تذكير ودّي'}.`, impact: 'الحفاظ على زبائن دائمين قبل خسارتهم', type: 'campaign' });
+  const cap = reports.layan.findings.find((x) => x.action === 'content_approvals');
+  if (cap) decisions.push({ agent: 'layan', title: `مراجعة ${cap.count} بوست بانتظار موافقتك`, detail: cap.text, impact: 'النشر في موعده حسب خطة المحتوى', type: 'review' });
   const cash = reports.omar.findings.find((x) => x.level === 'alert');
   if (cash) decisions.push({ agent: 'omar', title: 'مراجعة فرق الصندوق مع مدير القسم', detail: cash.text, impact: 'ضبط النقد', type: 'review' });
   const cam = reports.zaid.reconciliation;

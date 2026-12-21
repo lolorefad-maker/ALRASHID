@@ -2,7 +2,7 @@
 // (read-only, own SQL, none of the agents' code) and compared. Server must be running. Run: node test/agents.verify.mjs
 import { DatabaseSync } from 'node:sqlite';
 const BASE = process.env.BASE || 'http://localhost:4100';
-const db = new DatabaseSync(new URL('../data/alrashed.db', import.meta.url).pathname.replace(/^\/(\w:)/, '$1'), { readOnly: true });
+const db = new DatabaseSync(process.env.DB_PATH || new URL('../data/alrashed.db', import.meta.url).pathname.replace(/^\/(\w:)/, '$1'), { readOnly: true });
 const q = (sql, p = []) => db.prepare(sql).all(...p), v = (sql, p = []) => Object.values(db.prepare(sql).get(...p) || {})[0];
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) pass++; else { fail++; console.log('    ✗', m); } };
@@ -21,7 +21,7 @@ for (const br of q('SELECT id, name FROM branches ORDER BY id')) {
     console.log(`\n${br.name} — ${date}`);
     const o = await office(br.id, date), R = o.reports;
     const all = (k) => R[k].findings.map((x) => x.text).join(' | ');
-    ok(Object.keys(R).length === 9 && Object.values(R).every((r) => r.findings.length && r.summary), 'all 9 agents report with findings');
+    ok(Object.keys(R).length === 10 && Object.values(R).every((r) => r.findings.length && r.summary), 'all 10 agents report with findings');
     ok(Object.values(R).every((r) => r.findings.every((x) => x.text && !/undefined|NaN|null|\[object/.test(x.text))), 'no broken values (undefined/NaN/null) in any sentence');
 
     // ---- عمر (accountant) ----

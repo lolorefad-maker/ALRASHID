@@ -53,6 +53,12 @@ async function detect(src) {
   return boxes.sort((a, b) => b.score - a.score);
 }
 
+/** plate boxes only (used by the Content Studio to blur plates in videos) */
+export async function detectPlates(src) {
+  if (!GLOBAL.ready && !(await loadGlobal())) return [];
+  return detect(src);
+}
+
 /** read one plate crop → characters with their probabilities */
 async function readCrop(src, b) {
   const { ort, ocr } = GLOBAL;
@@ -82,6 +88,16 @@ async function readCrop(src, b) {
     const d = LOOK[c.ch]; c.p = Math.min(1, c.p + c.probs[ALPHABET.indexOf(d)]); c.ch = d; c.mapped = true;
   });
   return kept;
+}
+
+/** can this box (pixels of src) be read as a plate number? → { text, p, readable } */
+export async function readableText(src, box) {
+  if (!GLOBAL.ready && !(await loadGlobal())) return { text: '', p: 0, readable: false };
+  const b = { x0: box.x0, y0: box.y0, w: box.x1 - box.x0, h: box.y1 - box.y0 };
+  if (b.w < 4 || b.h < 4) return { text: '', p: 0, readable: false };
+  const kept = await readCrop(src, b);
+  const p = kept.length ? kept.reduce((a, c) => a + c.p, 0) / kept.length : 0;
+  return { text: kept.map((c) => c.ch).join(''), p, readable: kept.length >= 5 && p >= 0.8 };
 }
 
 // Jordanian layout: code of 1–2 digits + number of 4–5 digits

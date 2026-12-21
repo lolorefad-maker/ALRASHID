@@ -9,7 +9,7 @@ import { normalizePhone } from './util.js';
 export const KINDS = {
   car_ready: 'السيارة جاهزة', receipt: 'رابط الفاتورة', oil_reminder: 'تذكير تغيير الزيت', appointment: 'تأكيد الموعد',
   appointment_reminder: 'تذكير بالموعد', subscription: 'الاشتراك', reset_code: 'رمز استعادة كلمة المرور', manual: 'رسالة يدوية',
-  tracking: 'رابط تتبع السيارة', inspection: 'تقرير الفحص', portal: 'صفحة العميل', campaign: 'حملة تسويقية',
+  tracking: 'رابط تتبع السيارة', inspection: 'تقرير الفحص', portal: 'صفحة العميل', campaign: 'حملة تسويقية', retention: 'تذكير ومتابعة العميل',
 };
 
 /** Jordan mobile → international digits (9627XXXXXXXX); null when it is not a mobile number */
@@ -31,7 +31,7 @@ export function publicUrl(path = '') {
  * Queue a message. Customer opt-out and per-kind switches are respected (reset codes always go).
  * The same kind for the same record is sent once (dedupe) unless force is set.
  */
-export function queueMessage({ branch_id, customer_id, phone, kind, body, ref_type, ref_id, created_by, force }) {
+export function queueMessage({ branch_id, customer_id, phone, kind, body, ref_type, ref_id, created_by, force, approval }) {
   const cfg = getSetting('messaging') || {};
   if (!cfg.enabled && kind !== 'reset_code') return { skipped: 'الرسائل متوقفة من الإعدادات' };
   if (kind !== 'manual' && kind !== 'reset_code' && cfg.auto?.[kind] === false && !force) return { skipped: 'هذا النوع من الرسائل متوقف' };
@@ -40,6 +40,8 @@ export function queueMessage({ branch_id, customer_id, phone, kind, body, ref_ty
   if (!to) return { skipped: 'لا يوجد رقم موبايل صالح' };
   if (ref_type && !force && one(`SELECT id FROM messages WHERE kind = ? AND ref_type = ? AND ref_id = ? AND status != 'failed'`, [kind, ref_type, ref_id])) return { skipped: 'أُرسلت مسبقاً' };
   const id = insert('messages', { branch_id: branch_id ?? null, customer_id: customer_id ?? null, phone: to, kind, body: String(body).slice(0, 1000), ref_type: ref_type ?? null, ref_id: ref_id ?? null, created_by: created_by ?? null, provider: cfg.provider || 'link' });
+  // waits in the approval queue: nothing leaves until a manager approves it
+  if (approval) { update('messages', id, { status: 'pending_approval' }); return { id, pending_approval: true }; }
   // deliver in the background — a slow gateway never blocks the cashier
   setImmediate(() => deliver(id).catch(() => {}));
   return { id };
@@ -47,10 +49,16 @@ export function queueMessage({ branch_id, customer_id, phone, kind, body, ref_ty
 
 async function sendWhatsApp(cfg, m) {
   const tpl = cfg.wa_templates?.[m.kind];
+  // Authentication templates take only the code (+ the same code for the copy-code button)
+  const otp = m.kind === 'reset_code' && (m.body.match(/\b\d{6}\b/) || [])[0];
+  const components = otp
+    ? [{ type: 'body', parameters: [{ type: 'text', text: otp }] }, { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: otp }] }]
+    : [{ type: 'body', parameters: [{ type: 'text', text: m.body.replace(/\s*\n+\s*/g, ' — ').replace(/\s{4,}/g, '   ').slice(0, 1000) }] }];
   const payload = tpl
-    ? { messaging_product: 'whatsapp', to: m.phone, type: 'template', template: { name: tpl, language: { code: cfg.wa_lang || 'ar' }, components: [{ type: 'body', parameters: [{ type: 'text', text: m.body.replace(/\s*\n+\s*/g, ' — ').slice(0, 1000) }] }] } }
+    ? { messaging_product: 'whatsapp', to: m.phone, type: 'template', template: { name: tpl, language: { code: cfg.wa_lang || 'ar' }, components } }
     : { messaging_product: 'whatsapp', to: m.phone, type: 'text', text: { body: m.body } };
-  const r = await fetch(`https://graph.facebook.com/v21.0/${cfg.wa_phone_id}/messages`, {
+  const base = (process.env.NODE_ENV !== 'production' && process.env.META_GRAPH_BASE) || 'https://graph.facebook.com';
+  const r = await fetch(`${base}/v21.0/${cfg.wa_phone_id}/messages`, {
     method: 'POST', headers: { Authorization: 'Bearer ' + cfg.wa_token, 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(20000),
   });
   const j = await r.json().catch(() => ({}));
@@ -73,6 +81,13 @@ export async function deliver(id) {
   const provider = cfg.provider || 'link';
   if (provider === 'link' || (provider === 'whatsapp_cloud' && !(cfg.wa_phone_id && cfg.wa_token)) || (provider === 'sms_http' && !cfg.sms_url)) {
     update('messages', id, { status: 'manual', provider: 'link' }); // waits for staff to send from the outbox
+    return one('SELECT * FROM messages WHERE id = ?', [id]);
+  }
+  // WhatsApp only lets a business start a chat with an approved template; free text fails outside the 24h window
+  if (provider === 'whatsapp_cloud' && !cfg.wa_templates?.[m.kind] && !cfg.wa_allow_text) {
+    // a password code must never sit in a staff outbox
+    if (m.kind === 'reset_code') { update('messages', id, { status: 'failed', error: 'لا يوجد قالب Authentication معتمد لرمز الاستعادة' }); return one('SELECT * FROM messages WHERE id = ?', [id]); }
+    update('messages', id, { status: 'manual', provider: 'link', error: 'لا يوجد قالب واتساب معتمد لهذا النوع — أُرسلت للإرسال اليدوي' });
     return one('SELECT * FROM messages WHERE id = ?', [id]);
   }
   try {
@@ -119,8 +134,28 @@ export function maybeCarReady(invoiceId) {
   return notifyCarReady(invoiceId);
 }
 
+/** approve / reject a message waiting in the approval queue */
+export function approveMessage(id, userId) {
+  const m = one('SELECT * FROM messages WHERE id = ?', [id]);
+  if (!m || m.status !== 'pending_approval') return { skipped: 'الرسالة ليست بانتظار الموافقة' };
+  update('messages', id, { status: 'queued', approved_by: userId, approved_at: nowLocal() });
+  run(`UPDATE retention_reminders SET status = 'sent', sent_at = ? WHERE message_id = ?`, [nowLocal(), id]);
+  setImmediate(() => deliver(id).catch(() => {}));
+  return { ok: true };
+}
+export function rejectMessage(id, userId) {
+  const m = one('SELECT * FROM messages WHERE id = ?', [id]);
+  if (!m || m.status !== 'pending_approval') return { skipped: 'الرسالة ليست بانتظار الموافقة' };
+  update('messages', id, { status: 'rejected', approved_by: userId, approved_at: nowLocal() });
+  run(`UPDATE retention_reminders SET status = 'rejected' WHERE message_id = ?`, [id]);
+  return { ok: true };
+}
+
 /** daily: oil changes due within 3 days, once per vehicle per due date */
 export function runOilReminders(day = today()) {
+  // the retention engine owns oil reminders when it is on (consent, approval, anti-spam) — never send twice
+  const rc = getSetting('retention');
+  if (rc?.enabled !== false && rc?.rules?.oil?.enabled !== false) return 0;
   const horizon = addDays(day, 3);
   const rows = all(
     `SELECT v.id vehicle_id, v.branch_id, v.plate, c.id customer_id, c.name, c.phone, json_extract(l.meta,'$.next_change_date') due

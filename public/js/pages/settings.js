@@ -72,6 +72,11 @@ export default async function (el, _, { setSub }) {
           ${Object.entries(K).map(([k, l]) => html`<label class="check"><input type="checkbox" data-auto="${k}" ${M.auto?.[k] !== false ? 'checked' : ''}> ${l}</label>`)}
           <div class="xs muted">العميل الذي يطلب عدم مراسلته يُعلَّم من ملفه ولا تصله أي رسالة.</div>
           <div><button class="btn primary">حفظ</button></div></form>
+        <form class="card pad form" data-key="messaging-tpl"><h3 style="margin:0;font-size:15px">قوالب واتساب المعتمدة (WhatsApp Business API)</h3>
+          <div class="xs muted">واتساب لا يسمح للمحل ببدء محادثة إلا بقالب وافقت عليه ميتا. اكتب اسم القالب كما هو في WhatsApp Manager. القالب فيه متغير واحد {{1}} يوضع فيه نص الرسالة كاملاً. رمز استعادة كلمة المرور يحتاج قالب من فئة Authentication. أي نوع بلا قالب يذهب لصندوق الإرسال اليدوي (ورمز الاستعادة لا يُرسل أبداً بدون قالب).</div>
+          ${Object.entries({ ...K, retention: 'تذكيرات عودة الزبائن (رنا)', reset_code: 'رمز استعادة كلمة المرور' }).map(([k, l]) => html`<label class="field"><span>${l}</span><input class="input ltr" data-tpl="${k}" value="${M.wa_templates?.[k] || ''}" placeholder="template_name"></label>`)}
+          <label class="field"><span>لغة القوالب</span><input class="input ltr" name="wa_lang" value="${M.wa_lang || 'ar'}"></label>
+          <div><button class="btn primary">حفظ</button></div></form>
       </div>`);
     } else if (tab === 'customers') {
       const B = s.booking || {}, L = s.loyalty || {};
@@ -278,6 +283,7 @@ export default async function (el, _, { setSub }) {
       if (key === 'tax') f.rate = Number(f.rate);
       if (key === 'invoice') f.next_seq = Number(f.next_seq);
       if (key === 'messaging') { for (const k of ['wa_token', 'sms_token']) if (!f[k]) delete f[k]; }
+      if (key === 'messaging-tpl') { await save('messaging', { wa_lang: f.wa_lang || 'ar', wa_templates: Object.fromEntries($$('[data-tpl]', form).map((c) => [c.dataset.tpl, c.value.trim()]).filter(([, v]) => /^[a-z0-9_]{1,512}$/.test(v))) }); return load(); }
       if (key === 'messaging-auto') { await save('messaging', { auto: Object.fromEntries($$('[data-auto]', form).map((c) => [c.dataset.auto, c.checked])) }); return load(); }
       if (key === 'booking') { f.slot_minutes = Number(f.slot_minutes); f.days_ahead = Number(f.days_ahead); f.capacity = Object.fromEntries($$('[data-cap]', form).map((c) => [c.dataset.cap, Number(c.value) || 0])); f.closed_days = $$('[data-closed]', form).filter((c) => c.checked).map((c) => Number(c.dataset.closed)); }
       if (key === 'loyalty') { f.earn_per_jod = Number(f.earn_per_jod); f.point_value = Number(f.point_value); f.min_redeem = Number(f.min_redeem); }

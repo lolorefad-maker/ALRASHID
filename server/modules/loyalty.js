@@ -40,9 +40,38 @@ export function loyaltyOnIssue(invId, userId) {
     insert('loyalty_moves', { branch_id: inv.branch_id, customer_id: inv.customer_id, points: -inv.points_used, kind: 'redeem', invoice_id: invId, created_by: userId, note: `خصم ${inv.points_discount} د.أ` });
   }
   const c = L();
-  const earn = c.enabled ? Math.floor(inv.total * num(c.earn_per_jod, 1)) : 0;
+  if (!c.enabled) return;
+  // points per JOD can differ per department (e.g. wash 2, oil 1): each department earns on its share of the bill
+  const base = num(c.earn_per_jod, 1), rates = c.dept_rates || {};
+  const lines = all('SELECT dept, SUM(line_total) t FROM invoice_lines WHERE invoice_id = ? GROUP BY dept', [invId]);
+  const sum = lines.reduce((a, l) => a + l.t, 0);
+  const rate = sum > 0 ? lines.reduce((a, l) => a + (l.t / sum) * num(rates[l.dept] ?? base, base), 0) : base;
+  const earn = Math.floor(inv.total * rate + 1e-9);
   if (earn > 0) insert('loyalty_moves', { branch_id: inv.branch_id, customer_id: inv.customer_id, points: earn, kind: 'earn', invoice_id: invId, created_by: userId });
+  // visit milestones (e.g. the 5th visit earns 100 bonus points) — once per milestone per customer
+  const ms = Array.isArray(c.milestones) ? c.milestones : [];
+  if (ms.length) {
+    const visits = one("SELECT COUNT(DISTINCT date(issued_at)) n FROM invoices WHERE customer_id = ? AND status = 'issued'", [inv.customer_id]).n + (inv.status === 'issued' ? 0 : 1);
+    for (const m of ms) {
+      if (num(m.visits) > 0 && visits === num(m.visits) && num(m.points) > 0 && !one("SELECT id FROM loyalty_moves WHERE customer_id = ? AND kind = 'milestone' AND note = ?", [inv.customer_id, 'milestone:' + m.visits]))
+        insert('loyalty_moves', { branch_id: inv.branch_id, customer_id: inv.customer_id, points: num(m.points), kind: 'milestone', invoice_id: invId, created_by: userId, note: 'milestone:' + m.visits });
+    }
+  }
 }
+/** daily: points older than the validity period expire (oldest points are spent first) */
+export function expirePoints(day = today()) {
+  const months = num(L().expiry_months, 0);
+  if (!months) return 0;
+  const cut = addDays(day, -Math.round(months * 30.4));
+  let n = 0;
+  for (const r of all(`SELECT customer_id, branch_id, SUM(CASE WHEN points > 0 AND date(created_at) < ? THEN points ELSE 0 END) old_plus,
+                       SUM(CASE WHEN points < 0 THEN points ELSE 0 END) minus FROM loyalty_moves GROUP BY customer_id`, [cut])) {
+    const expiring = r.old_plus + r.minus; // negatives consume the oldest points first
+    if (expiring > 0) { insert('loyalty_moves', { branch_id: r.branch_id, customer_id: r.customer_id, points: -expiring, kind: 'expire', note: `انتهاء صلاحية النقاط الأقدم من ${cut}` }); n++; }
+  }
+  return n;
+}
+addJob('points_expiry', 'daily@03:30', (now) => expirePoints(today(now)));
 /** inside the void transaction: undo the invoice's points, give back covered washes, cancel a subscription it sold */
 export function loyaltyOnVoid(invId, userId) {
   for (const m of all(`SELECT customer_id, branch_id, SUM(points) p FROM loyalty_moves WHERE invoice_id = ? GROUP BY customer_id`, [invId]))

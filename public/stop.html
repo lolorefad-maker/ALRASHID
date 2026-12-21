@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex"><meta name="theme-color" content="#0b0b0d">
+<title>إيقاف الرسائل — الراشد</title>
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #0b0b0d; --card: #141417; --line: #26262b; --ink: #f3efe6; --muted: #9a958a; --gold: #d8a657; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; background: radial-gradient(120% 50% at 50% -10%, #2a2216 0%, var(--bg) 55%); color: var(--ink); min-height: 100vh; }
+  .wrap { max-width: 480px; margin: 0 auto; padding: 48px 18px; text-align: center; }
+  .card { background: linear-gradient(180deg, #17171b, var(--card)); border: 1px solid var(--line); border-radius: 18px; padding: 26px 20px; }
+  h1 { font-size: 24px; font-weight: 600; margin: 0 0 8px; }
+  p { color: var(--muted); line-height: 1.8; margin: 0 0 18px; }
+  button { font: inherit; font-weight: 600; border-radius: 12px; padding: 13px 18px; width: 100%; cursor: pointer; border: 1px solid var(--gold); }
+  .stop { background: var(--gold); color: #111; }
+  .back { background: transparent; color: var(--gold); margin-top: 10px; }
+  .gold { color: var(--gold); }
+</style>
+</head>
+<body>
+<div class="wrap"><div class="card" id="box"><p>…</p></div></div>
+<script>
+const token = location.pathname.split('/').pop();
+const box = document.getElementById('box');
+const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function call(method, body) {
+  const r = await fetch('/api/public/stop/' + encodeURIComponent(token), { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error('الرابط غير صالح');
+  return r.json();
+}
+function show(name, stopped) {
+  box.innerHTML = stopped
+    ? `<h1>تم إيقاف الرسائل ✓</h1><p>${esc(name)}، لن تصلك تذكيرات أو عروض من <span class="gold">مركز الراشد</span> بعد الآن. ستبقى رسائل فاتورتك وجاهزية سيارتك عند زيارتك فقط.</p><button class="back" id="b">أرغب بإعادة تفعيل التذكيرات</button>`
+    : `<h1>رسائل مركز الراشد</h1><p>${esc(name)}، نرسل لك تذكيرات بموعد الغسيل والزيت وعروضاً مناسبة لسيارتك. تقدر توقفها بأي وقت.</p><button class="stop" id="b">إيقاف التذكيرات والعروض</button>`;
+  document.getElementById('b').onclick = async () => { try { const r = await call('POST', { stop: !stopped }); show(name, r.stopped); } catch (e) { box.innerHTML = `<p>${esc(e.message)}</p>`; } };
+}
+call('GET').then((r) => show(r.name, r.stopped)).catch((e) => { box.innerHTML = `<h1>الرابط غير صالح</h1><p>${esc(e.message)}</p>`; });
+</script>
+</body>
+</html>

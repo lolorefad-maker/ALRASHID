@@ -40,6 +40,7 @@ export default async function (el, [id], { setTitle, setSub }) {
             ${draft && can('invoices.create') && !inv.dept_view ? html`<button class="btn sm" data-act="customer">${icon('users', 'sm')} ${inv.customer_id ? 'تغيير العميل' : 'تحديد العميل'}</button>` : ''}
             ${inv.vehicle_id && can('customers.manage') ? html`<a class="btn sm" href="#/vehicle/${inv.vehicle_id}">${icon('clock', 'sm')} سجل السيارة</a>` : ''}
           </div>
+          ${!inv.make && inv.plate && draft ? html`<div id="mmr"></div>` : ''}
         </div>
 
         ${inv.subscription ? html`<div class="alert alert-info"><span class="ic-box">${icon('gift', 'sm')}</span><div class="grow small"><b>السيارة مشتركة: ${inv.subscription.plan_name}</b> — حتى ${fdate(inv.subscription.end_date)}${inv.subscription.remaining != null ? ` · باقي ${inv.subscription.remaining} غسلة` : ' · غير محدود'}. اضغط "من الاشتراك" على خدمة الغسيل لتصبح مجانية.</div></div>` : ''}
@@ -144,6 +145,27 @@ export default async function (el, [id], { setTitle, setSub }) {
         </div></div>` : ''}
       </div>
     </div>`);
+    if (!inv.make && inv.plate && draft) showSuggestion();
+  }
+  // the camera recognised the car (AI vision) but its make/model are not saved yet → one click to confirm
+  async function showSuggestion() {
+    const box = $('#mmr', el);
+    if (!box) return;
+    try {
+      const { suggestion: sg } = await api('/cameras/vehicle/' + encodeURIComponent(inv.plate));
+      if (!sg?.make || !$('#mmr', el)) return;
+      box.innerHTML = String(html`<div class="alert alert-info mt"><span class="ic-box">${icon('camera', 'sm')}</span><div class="grow small">
+        تعرّفت الكاميرا على السيارة: <b class="ltr">${sg.make} ${sg.model || ''}</b>${sg.color ? ' · ' + sg.color : ''}${sg.body ? ' · ' + (state.meta.sizeClasses[sg.body] || sg.body) : ''}
+        <span class="muted">(اقتراح الراشد AI — ثقة ${Math.round((sg.confidence || 0) * 100)}%)</span></div>
+        ${can('visits.manage') ? html`<button class="btn sm gold" data-mmr-ok>${icon('check', 'sm')} تأكيد</button>` : ''}</div>`);
+      $('[data-mmr-ok]', box)?.addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        try {
+          await api('/visits', { method: 'POST', body: { plate: inv.plate, vehicle: { make: sg.make, model: sg.model, color: sg.color, size_class: sg.body || undefined } } });
+          toast('تم حفظ نوع السيارة'); load();
+        } catch (err) { errToast(err); e.currentTarget.disabled = false; }
+      });
+    } catch { /* no camera access or no suggestion: nothing to show */ }
   }
 
   const groupMeta = (g) => {

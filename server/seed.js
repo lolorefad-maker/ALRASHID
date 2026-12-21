@@ -18,6 +18,8 @@ if (DEMO) {
   for (const f of ['alrashed.db', 'alrashed.db-wal', 'alrashed.db-shm', 'INITIAL_ADMIN_PASSWORD.txt']) {
     try { fs.unlinkSync(path.join(DATA_DIR, f)); } catch {}
   }
+  // the content studio's media belongs to the old database
+  try { fs.rmSync(path.join(DATA_DIR, 'content'), { recursive: true, force: true }); } catch {}
 }
 process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || (DEMO ? 'Rashed@2026' : undefined);
 if (!process.env.ADMIN_PASSWORD) delete process.env.ADMIN_PASSWORD;

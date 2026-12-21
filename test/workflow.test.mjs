@@ -82,7 +82,7 @@ ok((await cashier('/finance/pl')).status === 403, 'cashier cannot see P&L');
 console.log('5) reports, AI, e-invoice, API');
 ok((await admin('/finance/pl')).data.depts.length === 5, 'P&L has 5 departments');
 const office = (await admin('/ai/office')).data;
-ok(office.agents.length === 9 && office.reports.issa.findings.length, 'AI office: 9 agents with reports');
+ok(office.agents.length === 10 && office.reports.issa.findings.length && office.reports.rana.findings.length, 'AI office: 10 agents (with Rana, retention) with reports');
 const xml = await admin(`/einvoice/${inv}/xml`);
 ok(typeof xml.data === 'string' && xml.data.includes('<cbc:InvoiceTypeCode') && xml.data.includes('urn:oasis:names:specification:ubl:schema:xsd:Invoice-2'), 'JoFotara UBL XML generated');
 const key = (await admin('/apikeys', { method: 'POST', body: { name: 'test' } })).data.key;

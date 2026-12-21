@@ -9,6 +9,9 @@ import {
   expectedCash, cameraReconciliation, anomalies, discountByUser, customerInsights, branchComparison, deptRevenue,
 } from './analytics.js';
 import { runDailyCycle, AGENTS, brandOf } from './agents.js';
+import { dashboard as retentionDashboard, profiles as retentionProfiles, prepareSegmentMessages, SEGMENTS as RSEG } from './retention.js';
+import { can } from '../core/auth.js';
+import { pipeline as contentPipeline, performance as contentPerformance, lianPlan, savePlan, logEvent as contentLog } from './content.js';
 import { step, personaPrompt, BRAND } from './llm.js';
 
 const MAX_STEPS = 10;
@@ -158,6 +161,25 @@ function toolset(ctx, agent, depth) {
       run: () => { const bal = (c) => val(`SELECT COALESCE(SUM(l.debit - l.credit), 0) FROM journal_lines l JOIN journal_entries j ON j.id = l.entry_id WHERE l.account_code = ? AND j.branch_id = ?`, [c, B]) || 0; const r = { cash_box: bal('1100'), bank: bal('1110'), cliq: bal('1120') }; return { ...r, total: r.cash_box + r.bank + r.cliq, note: 'أرصدة محاسبية حتى الآن' }; } },
     { name: 'customer_insights', description: 'تحليل العملاء: الدائمون، المنقطعون، أنواع السيارات، متوسط الإنفاق.', parameters: P({}),
       run: () => customerInsights(B) },
+    { name: 'retention_dashboard', description: 'مؤشرات عودة الزبائن لفترة: جدد/عائدون، نسبة العودة 30/60/90، الانقطاع Churn، متوسط الفاتورة، CLV، إيراد العائدين، أثر التذكيرات مقابل مجموعة المقارنة، المكافآت، مصادر الزبائن وتكلفة اكتسابهم CAC، والتصنيفات.', parameters: P({ from: DATE, to: DATE }, ['from', 'to']),
+      run: (a) => { const d = retentionDashboard(B, D(a.from, addDays(T, -29)), D(a.to, T)); return d; } },
+    { name: 'retention_customers', description: 'قائمة الزبائن حسب التصنيف (new, repeat, loyal, vip, at_risk, lapsed, complaint) مرتبة حسب الربح: الزيارات، الإنفاق، الربح، كل كم يوم يزور، آخر زيارة، الزيارة المتوقعة، الموافقة على الرسائل.', parameters: P({ segment: { type: 'string', enum: Object.keys(RSEG) }, limit: N('عدد الزبائن (افتراضي 20)') }, ['segment']),
+      run: (a) => { const ps = retentionProfiles(B).filter((p) => p.segment === a.segment).sort((x, y) => y.profit - x.profit); return { segment: a.segment, count: ps.length, rows: ps.slice(0, Math.min(100, Number(a.limit) || 20)).map((p) => ({ id: p.id, name: p.name, visits: p.visits, spent: p.spent, profit: p.profit, avg_gap_days: p.avg_gap_days, days_since: p.days_since, last_visit: p.last_visit, next_visit: p.next_visit, consent: p.consent_reminders === 1 || p.consent_offers === 1, cars: p.vehicles.map((v) => [v.make, v.model].filter(Boolean).join(' ') || v.plate) })) }; } },
+    { name: 'prepare_retention_messages', description: 'جهّز رسائل واتساب مخصصة لتصنيف من الزبائن. الرسائل لا تُرسل أبداً — تدخل قائمة «بانتظار موافقة» صاحب المشروع. تُطبق تلقائياً: الموافقة على الرسائل، عدم الإزعاج، استثناء الشكاوى. النص يقبل {name} و{car}. استخدمها فقط إذا طلب صاحب المشروع ذلك صراحة.', parameters: P({ segment: { type: 'string', enum: Object.keys(RSEG) }, body: S('نص الرسالة باللهجة الأردنية المهذبة'), limit: N('أقصى عدد') }, ['segment', 'body']),
+      run: (a) => (can(ctx.user, 'customers.manage') ? prepareSegmentMessages(B, { segment: a.segment, body: a.body, limit: Number(a.limit) || 50, userId: ctx.user?.id }) : { error: 'لا تملك صلاحية تجهيز رسائل للعملاء' }) },
+    { name: 'content_pipeline', description: 'حالة استوديو المحتوى: عدد البوستات بكل مرحلة (فكرة، تصوير، مونتاج، بانتظار الموافقة، مجدول، منشور)، التصوير المتأخر، المجدول القادم، تكلفة الإنتاج هذا الشهر.', parameters: P({}),
+      run: () => contentPipeline(B) },
+    { name: 'content_performance', description: 'أداء البوستات المنشورة لفترة: الوصول والتفاعل لكل بوست، الناجح والضعيف ولماذا، الأداء حسب الصيغة والقسم والساعة، أفضل أوقات النشر.', parameters: P({ from: DATE, to: DATE }),
+      run: (a) => { const r = contentPerformance(B, { from: D(a.from, addDays(T, -90)), to: D(a.to, T) }); return { ...r, posts: r.posts.slice(0, 30) }; } },
+    { name: 'create_content_campaign', description: 'ليان: أنشئ حملة محتوى كاملة (خطة يومية، هوك وسكربت وقائمة لقطات لكل بوست، كابشن وهاشتاق، أوقات نشر) وتُرسل مهام التصوير للموظفين. لا يُنشر شيء ولا يُصرف إعلان قبل موافقة صاحب المشروع. استخدمها فقط عندما يطلب صاحب المشروع حملة/خطة.', parameters: P({ goal: S('هدف الحملة كما طلبه'), days: N('عدد الأيام (افتراضي 7)'), dept: { type: 'string', description: 'رمز القسم: wash, oil, tires, electric, accessories' }, areas: S('المناطق المستهدفة'), per_day: N('بوست يومياً (1-3)'), start: DATE }, ['goal']),
+      run: async (a) => {
+        if (!can(ctx.user, 'content.manage')) return { error: 'لا تملك صلاحية إنشاء حملات المحتوى' };
+        const start = D(a.start, addDays(T, 1));
+        const res = await lianPlan(B, { days: Number(a.days) || 7, start, goal: a.goal, dept: a.dept || null, areas: a.areas || '', perDay: Number(a.per_day) || 1, userId: ctx.user?.id });
+        const saved = savePlan(B, res.plan, { userId: ctx.user?.id, areas: a.areas || '', dept: a.dept || null, start, days: a.days });
+        contentLog({ campaign_id: saved.campaign_id, branch_id: B, actor: 'lian', user_id: ctx.user?.id, action: 'plan_saved', note: a.goal, usage: res.usage, model: res.model });
+        return { campaign_id: saved.campaign_id, posts: res.plan.posts.map((p) => ({ date: p.plan_date, time: p.plan_time, format: p.format, hook: p.hook, shots: (p.shot_list || []).length })), paid_suggestion: res.plan.campaign?.paid || null, kpis: res.plan.campaign?.kpis, notes: res.plan.notes, written_by_ai: res.usedAI, rules: 'لا تعدي صاحب المشروع ولا الزبائن بخصم أو خدمة مجانية أو عرض غير موجود في النظام — أي عرض تقترحيه يعتمده المالك أولاً من «تجربة العملاء والنمو ← أكواد الخصم»، وبعدها فقط يُذكر بالبوستات. الإعلان الممول اقتراح ينتظر موافقته.', next: 'مهام التصوير وصلت للموظفين في صفحة «مهام التصوير». بعد الرفع: سارة تعمل المونتاج، ليان تراجع النص، ثم كل بوست يُعرض على صاحب المشروع للموافقة في «استوديو المحتوى».' };
+      } },
     { name: 'agent_report', description: 'التقرير اليومي الكامل لأي موظف في الفريق (نتائجه وأرقامه المحسوبة من النظام).', parameters: P({ agent: { type: 'string', enum: AGENTS.map((x) => x.id) }, date: DATE }, ['agent']),
       run: (a) => runDailyCycle(D(a.date, T), B).reports[a.agent] || { error: 'موظف غير معروف' } },
     { name: 'propose_decision', description: 'اقترح قراراً على صاحب المشروع ليعتمده أو يرفضه في "القرارات المقترحة". لا يُنفّذ شيء قبل الاعتماد. استخدمه فقط لتوصية واضحة مبنية على أرقام.', parameters: P({
