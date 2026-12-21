@@ -91,8 +91,15 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://localhost');
+// a malformed address (e.g. "//" or "/%") must get an error answer, never stop the server for everyone
+const server = http.createServer((req, res) => handle(req, res).catch((e) => {
+  const malformed = e instanceof URIError || e?.code === 'ERR_INVALID_URL';
+  if (!malformed) console.error('[server]', req.method, String(req.url).split('?')[0], e);
+  if (res.headersSent) return res.destroy();
+  res.writeHead(malformed ? 400 : 500, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(malformed ? 'Bad request' : 'Server error');
+}));
+async function handle(req, res) {
+  const url = new URL(req.url.replace(/^\/{2,}/, '/'), 'http://localhost');
   const pathname = url.pathname;
   if (pathname === '/vendor/qrcode.js') {
     res.writeHead(200, { 'Content-Type': MIME['.js'], 'Cache-Control': 'public, max-age=86400' });
@@ -154,7 +161,7 @@ const server = http.createServer(async (req, res) => {
     if (status >= 500) console.error('[error]', req.method, pathname, e);
     send(res, status, { error: status >= 500 ? 'خطأ داخلي في الخادم' : e.message, details: e.details }, SECURITY_HEADERS);
   }
-});
+}
 
 const PORT = Number(process.env.PORT || 4100);
 server.listen(PORT, () => {
