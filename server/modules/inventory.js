@@ -2,7 +2,7 @@
 import { all, one, insert, update, run, tx, round3, parseJSON, nowLocal } from '../core/db.js';
 import { bad, notFound, forbidden, num, str, required } from '../core/http.js';
 import { perm, can, canDept, deptLimited, audit, requireAuth, ownRow } from '../core/auth.js';
-import { dateRange, cleanImage, withImageUrl } from '../lib/util.js';
+import { dateRange, cleanImage, withImageUrl, itemCode } from '../lib/util.js';
 import { stockForecast } from '../lib/analytics.js';
 
 export const CATEGORIES = {
@@ -39,6 +39,13 @@ function cleanItem(b) {
   return o;
 }
 
+/** one code, one product: otherwise a scan could sell the wrong thing */
+function freeCode(code, branch, id = 0) {
+  const c = String(code || '').replace(/\s+/g, ''); if (!c) return;
+  const x = one('SELECT name FROM items WHERE barcode IN (?, ?) AND branch_id = ? AND active = 1 AND id != ?', [c, /^0\d{12}$/.test(c) ? c.slice(1) : /^\d{12}$/.test(c) ? '0' + c : c, branch, id]);
+  if (x) throw bad(`هذا الكود مستخدم للصنف: ${x.name}`);
+}
+
 export default (r) => {
   r.get('/api/items', perm('inventory.view', 'invoices.create'), (ctx) => {
     const w = ['i.branch_id = :b'];
@@ -49,7 +56,7 @@ export default (r) => {
     if (ctx.query.low) w.push('i.qty <= i.reorder_level');
     const rows = all(
       `SELECT i.*, s.name supplier_name FROM items i LEFT JOIN suppliers s ON s.id = i.supplier_id WHERE ${w.join(' AND ')} ORDER BY i.dept, i.category, i.name`, p
-    ).map((x) => withImageUrl({ ...x, attrs: parseJSON(x.attrs, {}) }, 'item'));
+    ).map((x) => withImageUrl({ ...x, code: itemCode(x), attrs: parseJSON(x.attrs, {}) }, 'item'));
     if (!can(ctx.user, 'costs.view')) rows.forEach((x) => delete x.cost);
     return deptLimited(ctx.user) ? rows.filter((x) => canDept(ctx.user, x.dept)) : rows;
   });
@@ -61,6 +68,7 @@ export default (r) => {
     const it = one('SELECT i.*, s.name supplier_name FROM items i LEFT JOIN suppliers s ON s.id = i.supplier_id WHERE i.id = ?', [ctx.params.id]);
     if (!canDept(ctx.user, it.dept)) throw forbidden();
     it.attrs = parseJSON(it.attrs, {});
+    it.code = itemCode(it);
     it.moves = all(`SELECT m.*, u.name user_name FROM stock_moves m LEFT JOIN users u ON u.id = m.user_id WHERE item_id = ? ORDER BY m.id DESC LIMIT 300`, [it.id]);
     return it;
   });
@@ -69,6 +77,7 @@ export default (r) => {
     const b = ctx.body;
     required(b, ['name', 'dept', 'category']);
     if (!canDept(ctx.user, b.dept)) throw forbidden();
+    freeCode(b.barcode, ctx.branch);
     if (b.sku && one('SELECT id FROM items WHERE sku = ? AND branch_id = ?', [b.sku, ctx.branch])) throw bad('رمز الصنف مستخدم');
     const id = tx(() => {
       const id = insert('items', { ...cleanItem(b), branch_id: ctx.branch, qty: 0 });
@@ -84,6 +93,7 @@ export default (r) => {
     const before = ownRow('items', id, ctx);
     if (!canDept(ctx.user, before.dept)) throw forbidden();
     const patch = cleanItem(ctx.body);
+    if (patch.barcode && patch.barcode !== before.barcode) freeCode(patch.barcode, ctx.branch, id);
     delete patch.qty;
     if (patch.cost !== undefined && !can(ctx.user, 'costs.view')) delete patch.cost;
     update('items', id, patch);

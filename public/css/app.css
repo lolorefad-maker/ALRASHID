@@ -515,3 +515,13 @@ pre { max-width: 100%; overflow-x: auto; }
 .fd-unread { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 12px; } .fd-u { display: flex; gap: 12px; align-items: center; } .fd-u img, .fd-u .noimg { width: 108px; height: 70px; object-fit: cover; border-radius: 10px; background: var(--bg-2); display: grid; place-items: center; flex: none; } .fd-u .col { min-width: 0; } .fd-u .row { flex-wrap: wrap; }
 .cam-inv { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 10px; max-height: 420px; overflow: auto; } .cam-i { display: flex; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; color: inherit; text-decoration: none; } .cam-i:hover { border-color: var(--gold); }
 .cam-i img, .cam-i .noimg { width: 92px; height: 66px; object-fit: cover; border-radius: 9px; background: var(--bg-2); display: grid; place-items: center; flex: none; } .cam-i > .col { flex: 1; }
+
+/* ---------- product stickers (barcode + QR) ---------- */
+.lb { box-sizing: border-box; width: 50mm; height: 30mm; padding: 1.5mm 2mm; overflow: hidden; background: #fff; color: #000; display: flex; flex-direction: column; gap: 1mm; font-family: inherit; break-inside: avoid; }
+.lb-n { font-size: 7.5pt; font-weight: 700; line-height: 1.25; max-height: 2.5em; overflow: hidden; text-align: center; }
+.lb-m { flex: 1; min-height: 0; display: flex; align-items: center; gap: 1mm; direction: ltr; }
+.lb-q { width: 14mm; flex: none; } .lb-q svg { width: 14mm; height: 14mm; display: block; }
+.lb-b { flex: 1; min-width: 0; text-align: center; font-size: 6.5pt; line-height: 1.3; } .lb-b svg { height: 9mm; display: block; margin: 0 auto; } .lb-b span, .lb-b b { display: block; } .lb-b b { font-size: 9pt; direction: rtl; }
+.lb-view { display: flex; justify-content: center; padding: 16px; background: var(--bg, #ddd); border-radius: 12px; }
+.lbs.roll .lb { break-after: page; } .lbs.roll .lb:last-child { break-after: auto; }
+.lbs.a4 { display: grid; grid-template-columns: repeat(3, 1fr); } .lbs.a4 .lb { width: auto; height: 34mm; padding: 2mm 5mm; }

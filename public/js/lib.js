@@ -245,10 +245,10 @@ export function cameraScan() {
   return new Promise(async (resolve) => {
     let stream; const stop = { stopped: false }; let done = false;
     const m = modal({
-      title: 'مسح الباركود بالكاميرا',
+      title: 'مسح باركود أو QR بالكاميرا',
       body: html`<div class="cam-wrap" style="position:relative"><video id="bcv" playsinline muted style="width:100%;display:block"></video>
         <div style="position:absolute;inset:38% 8%;border:3px solid #22c55e;border-radius:10px;box-shadow:0 0 0 999px rgba(0,0,0,.35)"></div></div>
-        <div class="small muted mt-s">ضع الباركود داخل الإطار الأخضر وقرّب الجهاز حتى يملأ معظم الإطار…</div>`,
+        <div class="small muted mt-s">ضع الباركود أو رمز QR أمام الكاميرا وقرّبه حتى يصير واضحاً — يُقرأ وحده.</div>`,
       onClose: () => { stop.stopped = true; stream?.getTracks().forEach((t) => t.stop()); if (!done) resolve(null); },
     });
     try {

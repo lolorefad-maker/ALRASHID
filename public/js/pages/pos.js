@@ -1,6 +1,7 @@
 // Point of sale / cashier: cafeteria + counter sales. Barcode scanner (USB/Bluetooth), phone camera scan, or tap a product.
 import { api, html, icon, $, $$, on, money, qty, deptChip, dept, state, can, toast, errToast, modal, PAY, listenScanner, cameraScan, cameraScanSupported, DEPT_ICON, ftime, empty, esc, isMeasured, askQty, picImg, carPic } from '../lib.js';
 import { printReceipt } from './jobcard.js';
+import { unknownCode, matches } from '../item-codes.js';
 
 const CAT_AR = { grease: 'شحوم', weights: 'رصاص ترصيص', drink: 'مشروبات', hot_drink: 'ساخن', snack: 'سناكات', food: 'مأكولات', accessory: 'إكسسوارات', oil: 'زيوت', filter: 'فلاتر', part: 'قطع', battery: 'بطاريات', tire: 'إطارات', consumable: 'استهلاكي', cafe_supply: 'مستلزمات', other: 'أخرى' };
 
@@ -28,7 +29,7 @@ export default async function (el, _, { setSub }) {
     <div class="pos">
       <div class="col" style="gap:12px;min-width:0">
         <div class="card pad row wrap" style="gap:8px">
-          <label class="search grow" style="width:auto;height:46px">${icon('barcode')}<input id="code" data-scan placeholder="امسح الباركود أو اكتب اسم الصنف…" autocomplete="off" value="${search}" style="font-size:15px"></label>
+          <label class="search grow" style="width:auto;height:46px">${icon('barcode')}<input id="code" data-scan placeholder="امسح باركود أو QR، أو اكتب اسم الصنف…" autocomplete="off" value="${search}" style="font-size:15px"></label>
           ${cameraScanSupported() ? html`<button class="btn lg" data-cam title="مسح بالكاميرا">${icon('camera')}</button>` : ''}
         </div>
         <div class="seg" style="align-self:flex-start">${[{ code: '', name: 'الكل' }, ...cat.depts.map(dept)].map((d) => html`<button data-f="${d.code}" class="${filter === d.code ? 'on' : ''}">${d.code ? icon(DEPT_ICON[d.code] || 'box', 'sm') : ''} ${d.name}</button>`)}</div>
@@ -86,15 +87,15 @@ export default async function (el, _, { setSub }) {
   async function byCode(code) {
     const c = String(code).trim();
     if (!c) return;
-    const local = all.find((p) => p.barcode === c || (p.sku && p.sku.toLowerCase() === c.toLowerCase()));
+    const local = all.find((p) => p.barcode === c || p.code === c || (p.sku && p.sku.toLowerCase() === c.toLowerCase()));
     if (local) { search = ''; add(local); return; }
     try {
       const it = await api('/barcode/' + encodeURIComponent(c));
       search = '';
       add({ ...it, key: 'i' + it.id, type: 'item' });
-    } catch {
-      toast(`الباركود ${c} غير معرّف في هذا الفرع`, 'err');
-      if (can('inventory.manage')) offerCreate(c);
+    } catch (e) {
+      if (e.status !== 404) return errToast(e);
+      unknownCode(c, { create: offerCreate, linked: (it) => { const i = all.findIndex((p) => p.key === 'i' + it.id), x = { ...it, key: 'i' + it.id, type: 'item' }; if (i < 0) all.push(x); else Object.assign(all[i], x); add(x); } }).catch(errToast);
     }
   }
   function offerCreate(code) {
@@ -165,8 +166,10 @@ export default async function (el, _, { setSub }) {
       e.preventDefault();
       const v = e.target.value.trim();
       e.target.value = '';
-      if (/^[\d٠-٩A-Za-z-]{4,}$/.test(v) && !/[؀-ۿ]/.test(v.replace(/[٠-٩]/g, ''))) { search = ''; byCode(v.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))); }
-      else { const hit = all.filter((p) => p.name.includes(v)); if (hit.length === 1) { search = ''; add(hit[0]); } else { search = v; render(); } }
+      const code = v.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)), exact = all.some((p) => p.barcode === code || p.code === code || p.sku?.toLowerCase() === code.toLowerCase()), hit = v ? all.filter((p) => matches(p, v)) : [];
+      // a scanned code (any characters) goes to the product; typed words that match products stay a search
+      if (exact || (!hit.length && code.length >= 4 && !/[؀-ۿ\s]/.test(code))) { search = ''; byCode(code); }
+      else { if (hit.length === 1) { search = ''; add(hit[0]); } else { search = v; render(); } }
     }
   });
   el.addEventListener('input', (e) => { if (e.target.id === 'code' && e.target.value.length > 1 && !/^\d+$/.test(e.target.value)) { search = e.target.value; const pos = e.target.selectionStart; render(); const c = $('#code', el); c.setSelectionRange(pos, pos); } else if (e.target.id === 'code' && !e.target.value) { search = ''; render(); } });

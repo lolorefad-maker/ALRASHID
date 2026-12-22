@@ -16,6 +16,11 @@ export function withImageUrl(row, kind) {
 }
 const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
+/** every product has a code even when its box has none: an in-store EAN-13 built from its number (prefix 29 is reserved for shops) */
+export function internalCode(id) { const d = '29' + String(id).padStart(10, '0'); const s = [...d].reduce((a, c, i) => a + c * (i % 2 ? 3 : 1), 0); return d + ((10 - (s % 10)) % 10); }
+const ean = (d) => /^\d{13}$/.test(d) && [...d].reduce((a, c, i) => a + c * (i % 2 ? 3 : 1), 0) % 10 === 0;
+/** what a sticker carries: the box's own code when it prints wide enough on a 5 cm sticker, otherwise ours (both open the product) */
+export const itemCode = (it) => { const b = it.barcode || ''; return ean(b) || /^(\d{12}|\d{8}|[ -~]{3,6})$/.test(b) ? b : internalCode(it.id); };
 export function latinDigits(s) {
   return String(s ?? '').replace(/[٠-٩۰-۹]/g, (c) => {
     const i = AR_DIGITS.indexOf(c);

@@ -214,7 +214,7 @@ export default async function (el, [id], { setTitle, setSub }) {
       if (!n) return;
       const r = await api(`/invoices/${id}/lines`, { method: 'POST', body: { dept: it.dept, entries: [{ kind: 'item', item_id: it.id, qty: n }] } });
       inv = r.invoice; render(); toast(`أُضيف: ${it.name}`);
-    } catch (e) { errToast(e); }
+    } catch (e) { if (e.status === 404 && can('inventory.manage')) (await import('../item-codes.js')).unknownCode(code, { create: () => { location.hash = '#/inventory?tab=items&code=' + encodeURIComponent(code); }, linked: () => addByBarcode(code) }).catch(errToast); else errToast(e); }
   }
   el.addEventListener('keydown', (e) => { if (e.target.id === 'jbc' && e.key === 'Enter') { e.preventDefault(); const v = e.target.value.trim(); e.target.value = ''; if (v) addByBarcode(v); } });
   on(el, 'click', '[data-jcam]', async () => { const c = await cameraScan(); if (c) addByBarcode(c); });

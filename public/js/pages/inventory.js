@@ -3,6 +3,8 @@ import { api, html, icon, $, $$, on, listenScanner, cameraScan, cameraScanSuppor
 const STATUS = { out: ['bad', 'نفد'], critical: ['bad', 'حرج'], low: ['warn', 'منخفض'], stale: ['', 'راكد'], ok: ['good', 'جيد'] };
 const MOVE = { sale: 'بيع', consume: 'استهلاك', purchase: 'شراء', adjust: 'تسوية', return: 'إرجاع', opening: 'افتتاحي' };
 
+import { unknownCode, labelsModal, matches } from '../item-codes.js';
+
 export default async function (el, _, { setSub }) {
   let tab = qs().tab || 'items';
   let deptF = qs().dept || '';
@@ -14,8 +16,8 @@ export default async function (el, _, { setSub }) {
     const head = html`
       <div class="tabs">${[['items', 'الأصناف', 'box'], ['forecast', 'توقع النفاد والراكد', 'trend'], ['purchases', 'طلبات الشراء', 'cart'], ['suppliers', 'الموردون', 'building'], ['moves', 'حركات المخزون', 'refresh'], ...(can('products.import') ? [['import', 'استيراد Excel', 'upload'], ['prices', 'تعديل الأسعار بالجملة', 'tag']] : [])].map(([k, l, i]) => html`<a href="javascript:void 0" data-tab="${k}" class="${tab === k ? 'on' : ''}">${icon(i, 'sm')} ${l}</a>`)}</div>
       ${['items', 'forecast', 'prices'].includes(tab) ? html`<div class="row wrap mb"><div class="seg">${[{ code: '', name: 'الكل' }, ...state.meta.departments.filter((d) => canDept(d.code))].map((d) => html`<button data-dept="${d.code}" class="${deptF === d.code ? 'on' : ''}">${d.name}</button>`)}</div><span class="grow"></span>
-        ${tab === 'items' ? html`<label class="search" style="width:260px">${icon('barcode', 'sm')}<input id="findbc" data-scan placeholder="امسح باركود للبحث عن صنف"></label>` : ''}
-        ${tab === 'items' && can('purchases.manage') ? html`<button class="btn" data-rcv>${icon('barcode', 'sm')} استلام بضاعة بالباركود</button>` : ''}
+        ${tab === 'items' ? html`<label class="search" style="width:260px">${icon('barcode', 'sm')}<input id="findbc" data-scan placeholder="امسح باركود أو QR، أو اكتب الاسم"></label>${cameraScanSupported() ? html`<button class="btn icon" data-fcam title="مسح بالكاميرا" aria-label="مسح بالكاميرا">${icon('camera', 'sm')}</button>` : ''}<button class="btn" data-labels>${icon('barcode', 'sm')} ملصقات QR وباركود</button>` : ''}
+        ${tab === 'items' && can('purchases.manage') ? html`<button class="btn" data-rcv>${icon('barcode', 'sm')} استلام بضاعة بالمسح</button>` : ''}
         ${tab === 'items' && can('inventory.manage') ? html`<a class="btn" href="/api/products/export.xlsx?branch=${state.meta.branch?.id || ''}">${icon('download', 'sm')} Excel</a> <button class="btn primary" data-new-item>${icon('plus')} صنف جديد</button>` : ''}</div>` : ''}`;
     if (tab === 'import' || tab === 'prices') {
       const m = await import('./products.js');
@@ -94,7 +96,7 @@ export default async function (el, _, { setSub }) {
     }
   }
 
-  async function itemModal(it = {}) {
+  async function itemModal(it = {}, saved) {
     const sups = await api('/suppliers');
     const ro = !can('inventory.manage') || (it.dept && !canDept(it.dept));
     const m = modal({
@@ -102,7 +104,7 @@ export default async function (el, _, { setSub }) {
       body: html`<form class="form cols3" id="itf">
         <label class="field span2"><span>اسم الصنف</span><input class="input" name="name" value="${it.name || ''}" required></label>
         <label class="field"><span>الرمز (SKU)</span><input class="input" name="sku" value="${it.sku || ''}" dir="ltr"></label>
-        <label class="field"><span>الباركود</span><div class="row" style="gap:6px"><input class="input" name="barcode" id="itbc" value="${it.barcode || ''}" dir="ltr" data-scan placeholder="امسحه بالقارئ">${cameraScanSupported() ? html`<button type="button" class="btn icon" data-itcam>${icon('camera', 'sm')}</button>` : ''}</div></label>
+        <label class="field"><span>الباركود</span><div class="row" style="gap:6px"><input class="input" name="barcode" id="itbc" value="${it.barcode || ''}" dir="ltr" data-scan placeholder="امسح باركود أو QR">${cameraScanSupported() ? html`<button type="button" class="btn icon" data-itcam>${icon('camera', 'sm')}</button>` : ''}</div><small>${it.id && !it.barcode ? html`كود النظام: <b class="ltr">${it.code || ''}</b>` : 'إذا تركته فارغاً يعمل النظام كوداً للصنف'}</small></label>
         <label class="field"><span>القسم</span><select class="input" name="dept">${state.meta.departments.filter((d) => canDept(d.code)).map((d) => html`<option value="${d.code}" ${d.code === (it.dept || deptF) ? 'selected' : ''}>${d.name}</option>`)}</select></label>
         <label class="field"><span>الفئة</span><select class="input" name="category">${Object.entries(cats).map(([k, v]) => html`<option value="${k}" ${k === it.category ? 'selected' : ''}>${v}</option>`)}</select></label>
         ${imageField(it.image, picOf({ ...it, image: null }))}
@@ -118,9 +120,10 @@ export default async function (el, _, { setSub }) {
         <label class="field"><span>فترة التغيير بالأيام</span><input class="input" name="interval_days" value="${it.attrs?.interval_days || ''}" inputmode="numeric"></label>
       </form>
       ${it.id ? html`<div class="hr"></div><b>آخر الحركات</b><div id="moves" class="mt-s">${empty('...')}</div>` : ''}`,
-      footer: ro ? html`<button class="btn ghost" data-close>إغلاق</button>` : html`<button class="btn primary" data-save>حفظ</button><button class="btn ghost" data-close>إلغاء</button>`,
+      footer: ro ? html`<button class="btn ghost" data-close>إغلاق</button>` : html`<button class="btn primary" data-save>حفظ</button>${it.id ? html`<button class="btn" data-lbl>${icon('barcode', 'sm')} ملصق QR وباركود</button>` : ''}<button class="btn ghost" data-close>إلغاء</button>`,
     });
     if (it.id) api('/items/' + it.id).then((d) => { $('#moves', m.el).innerHTML = String(table([{ label: 'التاريخ', render: (r) => fdt(r.created_at) }, { label: 'النوع', render: (r) => MOVE[r.type] || r.type }, { label: 'الكمية', n: true, render: (r) => qty(r.qty) }, { label: 'ملاحظة', render: (r) => r.note || (r.ref_type === 'invoice' ? 'فاتورة #' + r.ref_id : '') }, { label: 'المستخدم', key: 'user_name' }], d.moves.slice(0, 15))); });
+    on(m.el, 'click', '[data-lbl]', async () => { try { const x = await api('/items/' + it.id); labelsModal([x]); } catch (e) { errToast(e); } });
     on(m.el, 'click', '[data-itcam]', async () => { const c = await cameraScan(); if (c) $('#itbc', m.el).value = c; });
     $('#itbc', m.el)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
     bindImageField(m.el, picOf({ ...it, image: null }));
@@ -130,7 +133,7 @@ export default async function (el, _, { setSub }) {
       ['size', 'interval_km', 'interval_days'].forEach((k) => { if (f[k]) attrs[k] = k === 'size' ? f[k] : Number(f[k]); else delete attrs[k]; delete f[k]; });
       f.attrs = attrs;
       try {
-        if (it.id) await api('/items/' + it.id, { method: 'PUT', body: f }); else await api('/items', { method: 'POST', body: f });
+        if (it.id) await api('/items/' + it.id, { method: 'PUT', body: f }); else { const r = await api('/items', { method: 'POST', body: f }); if (saved) saved(await api('/items/' + r.id)); }
         m.close(); toast('تم الحفظ'); load();
       } catch (e) { errToast(e); }
     });
@@ -153,10 +156,18 @@ export default async function (el, _, { setSub }) {
     const m = modal({
       title: 'طلب شراء جديد', size: 'wide',
       body: html`<div class="form"><label class="field"><span>المورد</span><select class="input" id="sup"><option value="">—</option>${sups.map((s) => html`<option value="${s.id}">${s.name}</option>`)}</select></label>
-        <div class="field"><span>الأصناف — اكتب الكمية المطلوبة</span><div class="col" style="max-height:340px;overflow:auto">${items.map((i) => html`<div class="row small"><span class="grow">${i.name} <span class="muted">(متوفر ${qty(i.qty)} ${i.unit})</span></span><input class="input" style="width:90px" data-q="${i.id}" inputmode="decimal" placeholder="0"></div>`)}</div></div>
+        <div class="field"><span>الأصناف — امسح الصنف لتزيد كميته، أو ابحث واكتب الكمية</span><div class="row" style="gap:6px"><label class="search grow" style="width:auto">${icon('barcode', 'sm')}<input id="pobc" data-scan placeholder="امسح باركود أو QR، أو اكتب الاسم"></label>${cameraScanSupported() ? html`<button type="button" class="btn icon" data-pocam title="مسح بالكاميرا" aria-label="مسح بالكاميرا">${icon('camera', 'sm')}</button>` : ''}</div><div class="col" style="max-height:340px;overflow:auto">${items.map((i) => html`<div class="row small" data-poi="${i.id}"><span class="grow">${i.name} <span class="muted">(متوفر ${qty(i.qty)} ${i.unit})</span></span><input class="input" style="width:90px" data-q="${i.id}" inputmode="decimal" placeholder="0"></div>`)}</div></div>
         <label class="field"><span>ملاحظات</span><input class="input" id="note"></label></div>`,
       footer: html`<button class="btn primary" data-save>إنشاء الطلب</button><button class="btn ghost" data-close>إلغاء</button>`,
     });
+    const filter = () => { const q = $('#pobc', m.el).value.trim(); $$('[data-poi]', m.el).forEach((r) => (r.style.display = !q || matches(items.find((i) => i.id === Number(r.dataset.poi)), q) ? '' : 'none')); };
+    const plus = async (code) => {
+      let it; try { it = await api('/barcode/' + encodeURIComponent(code)); } catch (e) { if (e.status !== 404) errToast(e); else if (!items.some((i) => matches(i, code))) toast(`الكود ${code} غير مرتبط بصنف — عرّفه من تبويب الأصناف`, 'err'); return; }
+      const i = $(`[data-q="${it.id}"]`, m.el); if (!i) return; i.value = (Number(i.value) || 0) + 1; $('#pobc', m.el).value = ''; filter(); i.closest('[data-poi]').scrollIntoView({ block: 'nearest' }); toast(`${it.name}: ${i.value}`);
+    };
+    $('#pobc', m.el).addEventListener('input', filter);
+    $('#pobc', m.el).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = e.target.value.trim(); if (v) plus(v); } });
+    on(m.el, 'click', '[data-pocam]', async () => { const c = await cameraScan(); if (c) plus(c); });
     on(m.el, 'click', '[data-save]', async () => {
       const lines = $$('[data-q]', m.el).filter((i) => Number(i.value) > 0).map((i) => ({ item_id: Number(i.dataset.q), qty: Number(i.value) }));
       try { await api('/purchases', { method: 'POST', body: { supplier_id: Number($('#sup', m.el).value) || null, lines, note: $('#note', m.el).value } }); m.close(); toast('تم إنشاء الطلب'); load(); } catch (e) { errToast(e); }
@@ -188,15 +199,32 @@ export default async function (el, _, { setSub }) {
     if (e.target.id !== 'findbc' || e.key !== 'Enter') return;
     e.preventDefault();
     const code = e.target.value.trim(); e.target.value = '';
-    try { const it = await api('/barcode/' + encodeURIComponent(code)); itemModal({ ...it, attrs: it.attrs || {} }); } catch { toast('لا يوجد صنف بهذا الباركود — أنشئ صنفاً جديداً', 'err'); if (can('inventory.manage')) itemModal({ barcode: code }); }
+    if (code) openCode(code, true);
   });
+  async function openCode(code, typed) {
+    try { const it = await api('/barcode/' + encodeURIComponent(code)); itemModal({ ...it, attrs: it.attrs || {} }); }
+    catch (e) {
+      if (e.status !== 404) return errToast(e);
+      if (typed) { const hit = (await api('/items')).filter((i) => matches(i, code)); if (hit.length === 1) return itemModal(hit[0]); if (hit.length) return pickModal(code, hit); if (/[؀-ۿ\s]/.test(code)) return toast('لا يوجد صنف مطابق', 'err'); }
+      unknownCode(code, { create: (c) => itemModal({ barcode: c }), linked: (it) => { load(); itemModal(it); } }).catch(errToast);
+    }
+  }
+  function pickModal(q, hit) {
+    const m = modal({ title: `${hit.length} صنف مطابق: ${q}`, body: html`<div class="col" style="gap:6px;max-height:420px;overflow:auto">${hit.slice(0, 100).map((i) => html`<button class="btn block" data-pick="${i.id}" style="justify-content:flex-start;height:auto;padding:10px 12px;text-align:start;white-space:normal"><span class="grow">${i.name}</span><span class="num">${qty(i.qty)}</span></button>`)}</div>` });
+    on(m.el, 'click', '[data-pick]', (e, b) => { m.close(); itemModal(hit.find((i) => i.id === Number(b.dataset.pick))); });
+  }
+  on(el, 'click', '[data-fcam]', async () => { const c = await cameraScan(); if (c) openCode(c); });
+  on(el, 'click', '[data-labels]', async () => { try { labelsModal(await api('/items' + (deptF ? '?dept=' + deptF : ''))); } catch (e) { errToast(e); } });
+  // the hand scanner works anywhere on this page, not only inside the box
+  const stopScan = listenScanner((code) => { if (tab === 'items' && document.body.contains(el) && !document.querySelector('.overlay')) openCode(code); });
+  new MutationObserver((_, o) => { if (!document.body.contains(el)) { stopScan(); o.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
   on(el, 'click', '[data-rcv]', () => receiveModal());
   function receiveModal() {
     const lines = new Map();
     const m = modal({
-      title: 'استلام بضاعة بالباركود', size: 'wide',
-      body: html`<div class="col"><label class="search" style="width:auto;height:46px">${icon('barcode')}<input id="rbc" data-scan placeholder="امسح كل قطعة — أو اكتب الباركود ثم Enter"></label>
-        <div id="rlist">${empty('امسح أول صنف')}</div></div>`,
+      title: 'استلام بضاعة بالمسح', size: 'wide',
+      body: html`<div class="col"><label class="search" style="width:auto;height:46px">${icon('barcode')}<input id="rbc" data-scan placeholder="امسح باركود أو QR لكل قطعة، أو اكتب الاسم ثم Enter"></label>${cameraScanSupported() ? html`<button class="btn block" data-rcam>${icon('camera', 'sm')} مسح بالكاميرا</button>` : ''}
+        <div id="rhit" class="col" style="gap:6px;max-height:220px;overflow:auto"></div><div id="rlist">${empty('امسح أول صنف')}</div></div>`,
       footer: html`<button class="btn gold" data-go>${icon('check')} إنشاء طلب الاستلام</button><button class="btn ghost" data-close>إلغاء</button>`,
     });
     const draw = () => {
@@ -209,11 +237,20 @@ export default async function (el, _, { setSub }) {
     const addCode = async (code) => {
       try {
         const it = await api('/barcode/' + encodeURIComponent(code));
-        const ex = lines.get(it.id);
-        if (ex) ex.qty++; else lines.set(it.id, { id: it.id, name: it.name, barcode: it.barcode, qty: 1, unit_cost: it.cost });
-        draw();
-      } catch { toast(`الباركود ${code} غير معرّف — عرّف الصنف أولاً`, 'err'); }
+        put(it);
+      } catch (e) {
+        if (e.status !== 404) return errToast(e);
+        const hit = (all ||= await api('/items')).filter((i) => matches(i, code)); // typed name, size or part number
+        if (hit.length === 1) return put(hit[0]);
+        if (hit.length) { $('#rhit', m.el).innerHTML = String(html`${hit.slice(0, 40).map((i) => html`<button type="button" class="btn block" data-rh="${i.id}" style="justify-content:flex-start;height:auto;padding:9px 12px;white-space:normal;text-align:start">${i.name}</button>`)}`); return; }
+        unknownCode(code, { create: (c) => itemModal({ barcode: c }, put), linked: put }).catch(errToast);
+      }
     };
+    let all = null;
+    const put = (it) => { const ex = lines.get(it.id); if (ex) ex.qty++; else lines.set(it.id, { id: it.id, name: it.name, barcode: it.code || it.barcode, qty: 1, unit_cost: it.cost }); $('#rhit', m.el).innerHTML = ''; draw(); };
+    on(m.el, 'click', '[data-rh]', (e, b) => put(all.find((i) => i.id === Number(b.dataset.rh))));
+    on(m.el, 'click', '[data-rcam]', async () => { const c = await cameraScan(); if (c) addCode(c); });
+    const stopR = listenScanner((code) => { if (!document.body.contains(m.el)) stopR(); else if ([...document.querySelectorAll('.overlay')].pop()?.contains(m.el)) addCode(code); });
     $('#rbc', m.el).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = e.target.value.trim(); e.target.value = ''; if (v) addCode(v); } });
     on(m.el, 'change', '[data-rq]', (e, i) => (lines.get(Number(i.dataset.rq)).qty = Number(i.value)));
     on(m.el, 'change', '[data-rc]', (e, i) => (lines.get(Number(i.dataset.rc)).unit_cost = Number(i.value)));
@@ -235,4 +272,5 @@ export default async function (el, _, { setSub }) {
     try { await api(`/purchases/${b.dataset.id}/${a}`, { method: 'POST', body: {} }); toast(a === 'receive' ? 'تم الاستلام وتحديث المخزون والتكلفة' : 'تم'); load(); } catch (err) { errToast(err); }
   });
   await load();
+  const first = qs().code; if (first && can('inventory.manage')) { setQs({ tab, dept: deptF, code: '' }); itemModal({ barcode: first }); }
 }

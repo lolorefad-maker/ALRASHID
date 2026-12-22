@@ -5,14 +5,18 @@ import { bad, notFound, num, str } from '../core/http.js';
 import { perm, can, canDept, deptLimited, userDepts, audit, ownRow } from '../core/auth.js';
 import { buildLine, recalc, issueInvoice } from './invoices.js';
 import { DEPTS } from '../lib/analytics.js';
-import { latinDigits, withImageUrl } from '../lib/util.js';
+import { latinDigits, withImageUrl, internalCode, itemCode } from '../lib/util.js';
 
 const cleanCode = (c) => latinDigits(String(c || '')).replace(/\s+/g, '').trim();
 
 export function findByBarcode(code, branch) {
   const c = cleanCode(code);
   if (!c) return null;
-  return one('SELECT * FROM items WHERE branch_id = ? AND active = 1 AND (barcode = ? OR lower(sku) = lower(?)) ORDER BY barcode = ? DESC LIMIT 1', [branch, c, c, c]);
+  const id = /^29\d{11}$/.test(c) ? Number(c.slice(2, 12)) : 0;
+  // American boxes: the same code is 12 digits on one reader and 13 (leading zero) on another
+  const twin = /^0\d{12}$/.test(c) ? c.slice(1) : /^\d{12}$/.test(c) ? '0' + c : c;
+  return one('SELECT * FROM items WHERE branch_id = ? AND active = 1 AND (barcode IN (?, ?) OR lower(sku) = lower(?)) ORDER BY barcode = ? DESC, barcode = ? DESC LIMIT 1', [branch, c, twin, c, c, twin])
+    || (id && internalCode(id) === c ? one('SELECT * FROM items WHERE id = ? AND branch_id = ? AND active = 1', [id, branch]) : null); // our own sticker
 }
 
 /** one counter sale = a normal invoice issued at once (also used by offline sync) */
@@ -54,7 +58,7 @@ export default (r) => {
     const depts = DEPTS(ctx.branch).map((d) => d.code).filter((d) => canDept(ctx.user, d));
     const inList = depts.map((d) => `'${d}'`).join(',') || "''";
     const items = all(`SELECT id, sku, barcode, name, dept, category, unit, price, qty, attrs, image FROM items WHERE branch_id = ? AND active = 1 AND (price > 0 OR (category != 'consumable' AND supplier_id IS NOT NULL AND qty > 0 AND name NOT LIKE '%ليس للبيع%')) AND dept IN (${inList}) ORDER BY dept, category, name` /* products still waiting for a selling price are shown too, marked */, [ctx.branch])
-      .map((i) => withImageUrl({ ...i, attrs: parseJSON(i.attrs, {}), type: 'item' }, 'item'));
+      .map((i) => withImageUrl({ ...i, code: itemCode(i), attrs: parseJSON(i.attrs, {}), type: 'item' }, 'item'));
     const services = all(`SELECT id, dept, name, price, size_class, est_minutes, image FROM services WHERE branch_id = ? AND active = 1 AND price > 0 AND dept IN (${inList}) ORDER BY dept, name`, [ctx.branch]).map((s) => withImageUrl({ ...s, type: 'service' }, 'service'));
     return { depts, items, services };
   });
@@ -62,7 +66,7 @@ export default (r) => {
   r.get('/api/barcode/:code', perm('invoices.issue', 'invoices.create', 'inventory.view'), (ctx) => {
     const it = findByBarcode(ctx.params.code, ctx.branch);
     if (!it) throw notFound('لا يوجد صنف بهذا الباركود في هذا الفرع');
-    return { ...it, attrs: parseJSON(it.attrs, {}), cost: can(ctx.user, 'costs.view') ? it.cost : undefined };
+    return { ...it, code: itemCode(it), attrs: parseJSON(it.attrs, {}), cost: can(ctx.user, 'costs.view') ? it.cost : undefined };
   });
 
   r.post('/api/pos/sale', perm('invoices.issue'), (ctx) => posSale(ctx.body, ctx));
